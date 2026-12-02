@@ -1,3 +1,4 @@
+import '../core/words.dart';
 import 'package:flutter/material.dart';
 
 import '../core/engine.dart';
@@ -312,7 +313,7 @@ class _OrderTile extends StatelessWidget {
               '${t(order['mode'])} · ${store.money(order['total'], order['usdRate'])}',
             ),
             for (final extra in (order['extras'] as List? ?? []))
-              Text('${t(extra['id'])} · ${store.money(extra['total'], order['usdRate'])}'),
+              Text('${extra['names']?[store.language] ?? t(extra['id'])} · ${store.money(extra['total'], order['usdRate'])}'),
             if (admin) Text(order['email']),
             if ((order['commission'] as int) > 0 && (admin || !manageable))
               Text(
@@ -634,44 +635,63 @@ class _ExtraSettings extends StatelessWidget {
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(18),
     children: [
+      FilledButton.icon(onPressed: store.busy ? null : () => edit(context, null, {}),
+        icon: const Icon(Icons.add), label: Text(store.t('addExtra'))),
       for (final entry in (store.state?['extras'] as Map? ?? {}).entries)
-        ListTile(
-          title: Text(store.t(entry.key as String)),
-          subtitle: Text(store.money(entry.value['rate'])),
-          trailing: Icon(entry.value['active'] == true ? Icons.check_circle : Icons.block),
-          onTap: store.busy ? null : () async {
-            final controller = TextEditingController(text: entry.value['rate'].toString());
-            var active = entry.value['active'] == true;
-            final result = await showDialog<Json>(
-              context: context,
-              builder: (context) => StatefulBuilder(
-                builder: (context, setState) => AlertDialog(
-                  title: Text(store.t(entry.key as String)),
-                  content: Column(mainAxisSize: MainAxisSize.min, children: [
-                    TextField(controller: controller, keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'KGS')),
-                    SwitchListTile(title: Text(store.t('active')), value: active,
-                      onChanged: (value) => setState(() => active = value)),
-                  ]),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(context), child: Text(store.t('cancel'))),
-                    TextButton(onPressed: () {
-                      final rate = int.tryParse(controller.text);
-                      if (rate != null && rate >= 0 && rate <= 100000) {
-                        Navigator.pop(context, <String, dynamic>{'id': entry.key, 'rate': rate, 'active': active});
-                      }
-                    }, child: Text(store.t('confirm'))),
-                  ],
-                ),
-              ),
-            );
-            controller.dispose();
-            if (result != null && context.mounted) {
-              final ok = await store.mutate('saveExtra', result);
-              if (!ok && context.mounted) notice(context, store.t(store.error ?? 'error'));
-            }
-          },
-        ),
+        if (entry.value['deleted'] != true)
+          ListTile(
+            title: Text(entry.value['names']?[store.language] ?? store.t(entry.key as String)),
+            subtitle: Text(store.money(entry.value['rate'])),
+            trailing: Icon(entry.value['active'] == true ? Icons.check_circle : Icons.block),
+            onTap: store.busy ? null : () => edit(context, entry.key as String, Map<String, dynamic>.from(entry.value as Map)),
+          ),
     ],
   );
+  Future<void> edit(BuildContext context, String? id, Json extra) async {
+    final names = {for (final lang in ['ru','en','ky']) lang: TextEditingController(
+      text: extra['names']?[lang] ?? (id == null ? '' : word(lang, id)))};
+    final descriptions = {for (final lang in names.keys) lang: TextEditingController(text: extra['descriptions']?[lang] ?? '')};
+    final rate = TextEditingController(text: (extra['rate'] ?? 0).toString());
+    final stock = TextEditingController(text: extra['stock']?.toString() ?? '');
+    var active = extra['active'] != false;
+    var once = TrailEngine.extraOnce(id ?? '', extra);
+    final cars = (extra['cars'] as List? ?? []).cast<String>().toSet();
+    final result = await showDialog<Json>(context: context, builder: (context) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        title: Text(store.t('extras')),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final lang in names.keys) ...[
+            TextField(controller: names[lang], decoration: InputDecoration(labelText: '${store.t('extraName')} ($lang)')),
+            TextField(controller: descriptions[lang], decoration: InputDecoration(labelText: '${store.t('extraDescription')} ($lang)')),
+          ],
+          TextField(controller: rate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'KGS')),
+          TextField(controller: stock, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: store.t('extraStock'))),
+          SwitchListTile(title: Text(store.t('once')), value: once, onChanged: (v) => setState(() => once = v)),
+          SwitchListTile(title: Text(store.t('active')), value: active, onChanged: (v) => setState(() => active = v)),
+          Text(store.t('extraCars')),
+          for (final car in store.cars)
+            CheckboxListTile(title: Text('${car['model']} ${car['edition']}'), value: cars.contains(car['id']),
+              onChanged: (v) => setState(() { if (v == true) {cars.add(car['id'] as String);} else {cars.remove(car['id']);} })),
+        ])),
+        actions: [
+          if (id != null) TextButton(onPressed: () => Navigator.pop(context, <String,dynamic>{'delete': true, 'id': id}), child: Text(store.t('deleteExtra'))),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(store.t('cancel'))),
+          TextButton(onPressed: () {
+            final price = int.tryParse(rate.text);
+            final count = int.tryParse(stock.text);
+            if (price == null || price < 0 || price > 100000 || (stock.text.isNotEmpty && (count == null || count < 0 || count > 10000)) ||
+                names.values.any((c) => c.text.trim().isEmpty || c.text.length > 100) || descriptions.values.any((c) => c.text.length > 500)) return;
+            Navigator.pop(context, <String,dynamic>{'id': id, 'rate': price, 'stock': count, 'active': active, 'once': once,
+              'names': {for (final e in names.entries) e.key: e.value.text.trim()},
+              'descriptions': {for (final e in descriptions.entries) e.key: e.value.text.trim()}, 'cars': cars.toList()});
+          }, child: Text(store.t('confirm'))),
+        ],
+      ),
+    ));
+    for (final c in [...names.values, ...descriptions.values, rate, stock]) {c.dispose();}
+    if (result != null && context.mounted) {
+      final ok = await store.mutate(result['delete'] == true ? 'deleteExtra' : 'saveExtra', result);
+      if (!ok && context.mounted) notice(context, store.t(store.error ?? 'error'));
+    }
+  }
 }

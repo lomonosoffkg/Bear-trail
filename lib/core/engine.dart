@@ -67,8 +67,24 @@ class TrailEngine {
     for (final entry in extraDefaults.entries)
       entry.key: {'rate': entry.value, 'active': true},
   };
-  static int extraCost(String id, int rate, int days) =>
-      rate * (id == 'airport' ? 1 : days);
+  static bool extraOnce(String id, dynamic extra) =>
+      extra['once'] == true || (extra['once'] == null && id == 'airport');
+  static int extraCost(String id, int rate, int days, [bool? once]) =>
+      rate * ((once ?? (id == 'airport')) ? 1 : days);
+  static bool extraForCar(dynamic extra, String car) =>
+      (extra['cars'] as List? ?? []).isEmpty ||
+      (extra['cars'] as List).contains(car);
+  int extraRemaining(String id, String start, String end) {
+    final stock = extras[id]['stock'] as int?;
+    if (stock == null) return 1000000;
+    var remaining = stock;
+    for (var day = parseDay(start); day.isBefore(parseDay(end)); day = day.add(const Duration(days: 1))) {
+      final used = orders.where((o) => overlaps(o, dateKey(day), dateKey(day.add(const Duration(days: 1)))) &&
+          (o['extras'] as List? ?? []).any((x) => x['id'] == id)).length;
+      remaining = min(remaining, stock - used);
+    }
+    return remaining;
+  }
 
   String _token([int bytes = 32]) =>
       base64Url.encode(List.generate(bytes, (_) => _random.nextInt(256)));
@@ -264,12 +280,14 @@ class TrailEngine {
         );
         final requested = input['extras'] ?? [];
         _require(requested is List && requested.every((id) => id is String &&
-            extras[id]?['active'] == true));
+            extras[id]?['active'] == true && extraForCar(extras[id], car['id'] as String)));
+        _require((requested as List).every((id) => extraRemaining(id as String, start, end) > 0), 'extraUnavailable');
         final selected = (requested as List).cast<String>().toSet();
         final lines = <Json>[
           for (final id in selected)
             {'id': id, 'rate': extras[id]['rate'],
-             'total': extraCost(id, extras[id]['rate'] as int, days)},
+             'names': extras[id]['names'],
+             'total': extraCost(id, extras[id]['rate'] as int, days, extraOnce(id, extras[id]))},
         ];
         final extraTotal = lines.fold<int>(0, (sum, line) => sum + (line['total'] as int));
         final total = extraTotal +
@@ -317,11 +335,31 @@ class TrailEngine {
         return {};
       case 'saveExtra':
         _require(admin, 'forbidden');
-        final extraId = input['id'];
+        final extraId = input['id'] ?? _token(9);
         final extraRate = input['rate'];
-        _require(extraDefaults.containsKey(extraId) && extraRate is int &&
-            extraRate >= 0 && extraRate <= 100000 && input['active'] is bool);
-        extras[extraId] = {'rate': extraRate, 'active': input['active']};
+        final names = input['names'];
+        final descriptions = input['descriptions'];
+        final stock = input['stock'];
+        final carIds = input['cars'];
+        _require(extraId is String && (input['id'] == null || extras.containsKey(extraId)) &&
+            extraRate is int && extraRate >= 0 && extraRate <= 100000 &&
+            input['active'] is bool && input['once'] is bool &&
+            (stock == null || (stock is int && stock >= 0 && stock <= 10000)) &&
+            names is Map && descriptions is Map && carIds is List &&
+            carIds.every((id) => cars.any((c) => c['id'] == id)));
+        for (final lang in ['ru', 'en', 'ky']) {
+          _require(names[lang] is String && (names[lang] as String).trim().isNotEmpty &&
+              (names[lang] as String).length <= 100 && descriptions[lang] is String &&
+              (descriptions[lang] as String).length <= 500);
+        }
+        extras[extraId] = {'rate': extraRate, 'active': input['active'], 'once': input['once'],
+          'names': names, 'descriptions': descriptions, 'stock': stock, 'cars': carIds};
+        return {};
+      case 'deleteExtra':
+        _require(admin, 'forbidden');
+        _require(extras.containsKey(input['id']));
+        extras[input['id']]['active'] = false;
+        extras[input['id']]['deleted'] = true;
         return {};
       case 'settings':
         _require(admin, 'forbidden');

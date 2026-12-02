@@ -325,10 +325,10 @@ class _VehicleViewState extends State<VehicleView> {
       final option = modes.contains(mode) ? mode : modes.firstOrNull;
       final range = dates;
       final extras = (s.state?['extras'] as Map? ?? {}).entries
-          .where((entry) => entry.value['active'] == true).toList();
+          .where((entry) => entry.value['active'] == true && TrailEngine.extraForCar(entry.value, widget.id)).toList();
       final selected = extras.where((entry) => selectedExtras.contains(entry.key)).toList();
       final extraTotal = selected.fold<int>(0, (sum, entry) => sum +
-          TrailEngine.extraCost(entry.key as String, entry.value['rate'] as int, range?.duration.inDays ?? 0));
+          TrailEngine.extraCost(entry.key as String, entry.value['rate'] as int, range?.duration.inDays ?? 0, TrailEngine.extraOnce(entry.key as String, entry.value)));
       final total = range == null || car == null
           ? 0
           : extraTotal + range.duration.inDays *
@@ -453,8 +453,8 @@ class _VehicleViewState extends State<VehicleView> {
                     for (final entry in extras)
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text(t(entry.key as String)),
-                        subtitle: Text('${s.money(entry.value['rate'])} / ${t(entry.key == 'airport' ? 'once' : 'day')}'),
+                        title: Text(entry.value['names']?[s.language] ?? t(entry.key as String)),
+                        subtitle: Text('${s.money(entry.value['rate'])} / ${t(TrailEngine.extraOnce(entry.key as String, entry.value) ? 'once' : 'day')}\n${entry.value['descriptions']?[s.language] ?? ''}'),
                         value: selectedExtras.contains(entry.key),
                         onChanged: s.busy ? null : (value) => setState(() {
                           if (value == true) {
