@@ -58,6 +58,18 @@ class TrailEngine {
     },
   };
 
+  static const extraDefaults = <String, int>{
+    'roofTent': 1500, 'campKit': 1000, 'fridge': 500,
+    'satellite': 1000, 'childSeat': 300, 'extraDriver': 500,
+    'airport': 1500,
+  };
+  Json get extras => data['extras'] ??= {
+    for (final entry in extraDefaults.entries)
+      entry.key: {'rate': entry.value, 'active': true},
+  };
+  static int extraCost(String id, int rate, int days) =>
+      rate * (id == 'airport' ? 1 : days);
+
   String _token([int bytes = 32]) =>
       base64Url.encode(List.generate(bytes, (_) => _random.nextInt(256)));
 
@@ -147,6 +159,7 @@ class TrailEngine {
         return {
           'user': _profile(user),
           'settings': settings,
+          'extras': extras,
           'cars': cars
               .where(
                 (c) =>
@@ -249,7 +262,17 @@ class TrailEngine {
           !orders.any((o) => o['car'] == car['id'] && overlaps(o, start, end)),
           'datesTaken',
         );
-        final total =
+        final requested = input['extras'] ?? [];
+        _require(requested is List && requested.every((id) => id is String &&
+            extras[id]?['active'] == true));
+        final selected = (requested as List).cast<String>().toSet();
+        final lines = <Json>[
+          for (final id in selected)
+            {'id': id, 'rate': extras[id]['rate'],
+             'total': extraCost(id, extras[id]['rate'] as int, days)},
+        ];
+        final extraTotal = lines.fold<int>(0, (sum, line) => sum + (line['total'] as int));
+        final total = extraTotal +
             days *
             ((car['rate'] as int) +
                 (mode == 'driver' ? settings['driverRate'] as int : 0));
@@ -264,6 +287,8 @@ class TrailEngine {
           'end': end,
           'mode': mode,
           'total': total,
+          'extras': lines,
+          'extraTotal': extraTotal,
           'usdRate': settings['usdRate'],
           'status': 'pending',
           'owner': car['owner'],
@@ -289,6 +314,14 @@ class TrailEngine {
                       (next == 'completed' && current == 'confirmed'))),
         );
         order['status'] = next;
+        return {};
+      case 'saveExtra':
+        _require(admin, 'forbidden');
+        final extraId = input['id'];
+        final extraRate = input['rate'];
+        _require(extraDefaults.containsKey(extraId) && extraRate is int &&
+            extraRate >= 0 && extraRate <= 100000 && input['active'] is bool);
+        extras[extraId] = {'rate': extraRate, 'active': input['active']};
         return {};
       case 'settings':
         _require(admin, 'forbidden');

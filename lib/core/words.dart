@@ -4,6 +4,15 @@ String word(String language, String key) =>
     words[key]?[languages.indexOf(language)] ?? key;
 
 const words = <String, List<String>>{
+  'extras': ['Дополнительные услуги', 'Extras', 'Кошумча кызматтар'],
+  'roofTent': ['Палатка на крыше', 'Roof tent', 'Чатыр үстүндөгү чатыр'],
+  'campKit': ['Кемпинговый комплект', 'Camping kit', 'Кемпинг жабдыктары'],
+  'fridge': ['Автохолодильник', 'Car fridge', 'Унаа муздаткычы'],
+  'satellite': ['Спутниковая связь', 'Satellite communication', 'Спутник байланышы'],
+  'childSeat': ['Детское кресло', 'Child seat', 'Балдар отургучу'],
+  'extraDriver': ['Дополнительный водитель', 'Additional driver', 'Кошумча айдоочу'],
+  'airport': ['Доставка в аэропорт', 'Airport delivery', 'Аэропортко жеткирүү'],
+  'once': ['разово', 'one-time', 'бир жолу'],
   'tag': [
     'ВНЕДОРОЖНИКИ · КЫРГЫЗСТАН',
     'OFF-ROAD RENTALS · KYRGYZSTAN',

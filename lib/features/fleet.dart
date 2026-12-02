@@ -300,6 +300,7 @@ class _VehicleViewState extends State<VehicleView> {
   late Future<Json> availability;
   DateTimeRange? dates;
   String? mode;
+  final selectedExtras = <String>{};
 
   @override
   void initState() {
@@ -323,9 +324,14 @@ class _VehicleViewState extends State<VehicleView> {
       ].where((key) => s.settings[key] == true).toList();
       final option = modes.contains(mode) ? mode : modes.firstOrNull;
       final range = dates;
+      final extras = (s.state?['extras'] as Map? ?? {}).entries
+          .where((entry) => entry.value['active'] == true).toList();
+      final selected = extras.where((entry) => selectedExtras.contains(entry.key)).toList();
+      final extraTotal = selected.fold<int>(0, (sum, entry) => sum +
+          TrailEngine.extraCost(entry.key as String, entry.value['rate'] as int, range?.duration.inDays ?? 0));
       final total = range == null || car == null
           ? 0
-          : range.duration.inDays *
+          : extraTotal + range.duration.inDays *
                 (car['rate'] +
                     (option == 'driver' ? s.settings['driverRate'] : 0));
       return Scaffold(
@@ -441,6 +447,25 @@ class _VehicleViewState extends State<VehicleView> {
                         ),
                     ],
                   ),
+                  if (extras.isNotEmpty) ...[
+                    const SizedBox(height: 15),
+                    SectionTitle(t('extras')),
+                    for (final entry in extras)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(t(entry.key as String)),
+                        subtitle: Text('${s.money(entry.value['rate'])} / ${t(entry.key == 'airport' ? 'once' : 'day')}'),
+                        value: selectedExtras.contains(entry.key),
+                        onChanged: s.busy ? null : (value) => setState(() {
+                          if (value == true) {
+                            selectedExtras.add(entry.key as String);
+                          } else {
+                            selectedExtras.remove(entry.key);
+                          }
+                        }),
+                      ),
+                    if (range != null) Text('${t('extras')}: ${s.money(extraTotal)}'),
+                  ],
                   const SizedBox(height: 15),
                   if (range != null && option != null)
                     Padding(
@@ -466,6 +491,7 @@ class _VehicleViewState extends State<VehicleView> {
                             final ok = await s.mutate('book', {
                               'car': widget.id,
                               'mode': option,
+                              'extras': selected.map((entry) => entry.key).toList(),
                               'start': TrailEngine.dateKey(range.start),
                               'end': TrailEngine.dateKey(range.end),
                             });

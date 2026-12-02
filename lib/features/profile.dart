@@ -311,6 +311,8 @@ class _OrderTile extends StatelessWidget {
             Text(
               '${t(order['mode'])} · ${store.money(order['total'], order['usdRate'])}',
             ),
+            for (final extra in (order['extras'] as List? ?? []))
+              Text('${t(extra['id'])} · ${store.money(extra['total'], order['usdRate'])}'),
             if (admin) Text(order['email']),
             if ((order['commission'] as int) > 0 && (admin || !manageable))
               Text(
@@ -357,7 +359,7 @@ class AdminView extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = store.t;
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Column(
         children: [
           TabBar(
@@ -365,6 +367,7 @@ class AdminView extends StatelessWidget {
               Tab(text: t('fleet')),
               Tab(text: t('orders')),
               Tab(text: t('settings')),
+              Tab(text: t('extras')),
             ],
           ),
           Expanded(
@@ -394,6 +397,7 @@ class AdminView extends StatelessWidget {
                 ),
                 OrdersView(store: store, admin: true),
                 _RentalSettings(store),
+                _ExtraSettings(store),
               ],
             ),
           ),
@@ -621,4 +625,53 @@ class _CarEditorState extends State<_CarEditor> {
       ],
     );
   }
+}
+
+class _ExtraSettings extends StatelessWidget {
+  const _ExtraSettings(this.store);
+  final TrailStore store;
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.all(18),
+    children: [
+      for (final entry in (store.state?['extras'] as Map? ?? {}).entries)
+        ListTile(
+          title: Text(store.t(entry.key as String)),
+          subtitle: Text(store.money(entry.value['rate'])),
+          trailing: Icon(entry.value['active'] == true ? Icons.check_circle : Icons.block),
+          onTap: store.busy ? null : () async {
+            final controller = TextEditingController(text: entry.value['rate'].toString());
+            var active = entry.value['active'] == true;
+            final result = await showDialog<Json>(
+              context: context,
+              builder: (context) => StatefulBuilder(
+                builder: (context, setState) => AlertDialog(
+                  title: Text(store.t(entry.key as String)),
+                  content: Column(mainAxisSize: MainAxisSize.min, children: [
+                    TextField(controller: controller, keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'KGS')),
+                    SwitchListTile(title: Text(store.t('active')), value: active,
+                      onChanged: (value) => setState(() => active = value)),
+                  ]),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(context), child: Text(store.t('cancel'))),
+                    TextButton(onPressed: () {
+                      final rate = int.tryParse(controller.text);
+                      if (rate != null && rate >= 0 && rate <= 100000) {
+                        Navigator.pop(context, <String, dynamic>{'id': entry.key, 'rate': rate, 'active': active});
+                      }
+                    }, child: Text(store.t('confirm'))),
+                  ],
+                ),
+              ),
+            );
+            controller.dispose();
+            if (result != null && context.mounted) {
+              final ok = await store.mutate('saveExtra', result);
+              if (!ok && context.mounted) notice(context, store.t(store.error ?? 'error'));
+            }
+          },
+        ),
+    ],
+  );
 }
