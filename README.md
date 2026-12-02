@@ -15,7 +15,7 @@ Android-приложение для проката подготовленных 
 
 ## Запуск из исходников
 
-Используйте Flutter 3.38.9, JDK 17, Android SDK 35 и 36, Build Tools 35.0.0 и NDK 28.2.13676358. Выполните `flutter doctor -v` для проверки Android toolchain.
+Используйте Flutter 3.38.9, JDK 17, Android SDK 35 и 36, Build Tools 35.0.0, NDK 28.2.13676358 и CMake 3.22.1. Выполните `flutter doctor -v` для проверки Android toolchain.
 
 ```sh
 flutter pub get --enforce-lockfile
