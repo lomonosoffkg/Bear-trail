@@ -286,7 +286,7 @@ class TrailEngine {
         _require(requested is List && requested.every((id) => id is String &&
             extras[id]?['active'] == true && extraForCar(extras[id], car['id'] as String)));
         _require((requested as List).every((id) => extraRemaining(id as String, start, end) > 0), 'extraUnavailable');
-        final selected = (requested as List).cast<String>().toSet();
+        final selected = requested.cast<String>().toSet();
         final lines = <Json>[
           for (final id in selected)
             {'id': id, 'rate': extras[id]['rate'],

@@ -35,7 +35,7 @@ class RoutesView extends StatelessWidget {
               Text(route['fields']['stops']?[lang] ?? ''),
               for (final key in ['map','video','gpx'])
                 if ((route[key] as String? ?? '').isNotEmpty)
-                  SelectableText('${t('routeLink'+key)}: ${route[key]}'),
+                  SelectableText('${t('routeLink$key')}: ${route[key]}'),
             ]),
             const SizedBox(height: 12),
             FilledButton(onPressed: () async {
@@ -81,15 +81,15 @@ class RouteAdmin extends StatelessWidget {
         SwitchListTile(title: Text(store.t('active')), value: active, onChanged: (v) => setState(() => active = v)),
         for (final k in keys) for (final l in langs)
           TextField(controller: controllers['$k-$l'], maxLines: k == 'plan' || k == 'stops' ? 3 : 1,
-            decoration: InputDecoration(labelText: '${store.t('routeField'+k)} ($l)')),
+            decoration: InputDecoration(labelText: '${store.t('routeField$k')} ($l)')),
         for (final k in links.keys)
-          TextField(controller: links[k], decoration: InputDecoration(labelText: store.t('routeLink'+k))),
+          TextField(controller: links[k], decoration: InputDecoration(labelText: store.t('routeLink$k'))),
       ])),
       actions: [
         if (route['id'] != null) TextButton(onPressed: () => Navigator.pop(context, <String,dynamic>{'delete':true,'id':route['id']}), child: Text(store.t('deleteExtra'))),
         TextButton(onPressed: () => Navigator.pop(context), child: Text(store.t('cancel'))),
         TextButton(onPressed: () {
-          if (langs.any((l) => controllers['name-$l']!.text.trim().isEmpty)) return;
+          if (langs.any((l) => controllers['name-$l']!.text.trim().isEmpty)) { return; }
           Navigator.pop(context, <String,dynamic>{'id':route['id'],'active':active,
             'fields': {for(final k in keys) k: {for(final l in langs) l: controllers['$k-$l']!.text.trim()}},
             for(final k in links.keys) k: links[k]!.text.trim()});
@@ -99,7 +99,7 @@ class RouteAdmin extends StatelessWidget {
     for (final c in [...controllers.values,...links.values]) { c.dispose(); }
     if (result != null && context.mounted) {
       final ok = await store.mutate(result['delete'] == true ? 'deleteRoute' : 'saveRoute',result);
-      if (!ok && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(store.t(store.error ?? 'error'))));
+      if (!ok && context.mounted) { ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(store.t(store.error ?? 'error')))); }
     }
   }
 }

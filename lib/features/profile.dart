@@ -684,7 +684,7 @@ class _ExtraSettings extends StatelessWidget {
             final price = int.tryParse(rate.text);
             final count = int.tryParse(stock.text);
             if (price == null || price < 0 || price > 100000 || (stock.text.isNotEmpty && (count == null || count < 0 || count > 10000)) ||
-                names.values.any((c) => c.text.trim().isEmpty || c.text.length > 100) || descriptions.values.any((c) => c.text.length > 500)) return;
+                names.values.any((c) => c.text.trim().isEmpty || c.text.length > 100) || descriptions.values.any((c) => c.text.length > 500)) { return; }
             Navigator.pop(context, <String,dynamic>{'id': id, 'rate': price, 'stock': count, 'active': active, 'once': once,
               'names': {for (final e in names.entries) e.key: e.value.text.trim()},
               'descriptions': {for (final e in descriptions.entries) e.key: e.value.text.trim()}, 'cars': cars.toList()});
@@ -695,7 +695,7 @@ class _ExtraSettings extends StatelessWidget {
     for (final c in [...names.values, ...descriptions.values, rate, stock]) {c.dispose();}
     if (result != null && context.mounted) {
       final ok = await store.mutate(result['delete'] == true ? 'deleteExtra' : 'saveExtra', result);
-      if (!ok && context.mounted) notice(context, store.t(store.error ?? 'error'));
+      if (!ok && context.mounted) { notice(context, store.t(store.error ?? 'error')); }
     }
   }
 }
