@@ -1,0 +1,364 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:pointycastle/export.dart';
+
+typedef Json = Map<String, dynamic>;
+
+class TrailError implements Exception {
+  const TrailError(this.code);
+  final String code;
+  @override
+  String toString() => code;
+}
+
+class TrailEngine {
+  TrailEngine(this.data, {DateTime Function()? clock})
+    : now = clock ?? DateTime.now;
+
+  final Json data;
+  final DateTime Function() now;
+  final _random = Random.secure();
+  List<Json> get cars => (data['cars'] as List).cast<Json>();
+  List<Json> get orders => (data['orders'] as List).cast<Json>();
+  List<Json> get users => (data['users'] as List).cast<Json>();
+  Json get settings => data['settings'];
+  Json get sessions => data['sessions'];
+
+  static Json seed() => {
+    'cars': <Json>[
+      for (final (i, model, edition, image, rate, seats) in [
+        ('1', 'Toyota 4Runner', 'TRAIL EDITION', 'trail', 10500, 5),
+        ('2', 'Toyota 4Runner', 'LIMITED', 'limited', 11500, 7),
+        ('3', 'Toyota 4Runner', 'TRD OFF-ROAD', 'trd', 12500, 5),
+        ('4', 'Jeep Wrangler Rubicon', 'RUBICON', 'rubicon', 14500, 5),
+      ])
+        {
+          'id': i,
+          'model': model,
+          'edition': edition,
+          'image': image,
+          'rate': rate,
+          'seats': seats,
+          'active': true,
+          'owner': null,
+          'engine': i == '4' ? '3.6 L V6' : '4.0 L V6',
+        },
+    ],
+    'users': [],
+    'sessions': <String, dynamic>{},
+    'orders': [],
+    'settings': <String, dynamic>{
+      'self': true,
+      'driver': true,
+      'market': false,
+      'driverRate': 4000,
+      'usdRate': 87.5,
+      'commission': 15,
+    },
+  };
+
+  String _token([int bytes = 32]) =>
+      base64Url.encode(List.generate(bytes, (_) => _random.nextInt(256)));
+
+  String _hash(String password, String salt) {
+    final kdf = PBKDF2KeyDerivator(HMac(SHA256Digest(), 64))
+      ..init(Pbkdf2Parameters(base64Url.decode(salt), 600000, 32));
+    return base64Url.encode(kdf.process(utf8.encode(password)));
+  }
+
+  bool _equal(String a, String b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  void addAccount(String email, String password, {bool admin = false}) {
+    email = email.trim().toLowerCase();
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email) ||
+        email.length > 254 ||
+        password.length < 10 ||
+        password.length > 128) {
+      throw const TrailError('invalidAccount');
+    }
+    if (users.any((u) => u['email'] == email)) {
+      throw const TrailError('accountExists');
+    }
+    final salt = _token(16);
+    users.add({
+      'id': _token(16),
+      'email': email,
+      'salt': salt,
+      'hash': _hash(password, salt),
+      'role': admin ? 'admin' : 'client',
+    });
+  }
+
+  String _sessionKey(String token) =>
+      base64Url.encode(SHA256Digest().process(utf8.encode(token)));
+
+  Json? _identity(String? token) {
+    if (token == null) return null;
+    final session = sessions[_sessionKey(token)];
+    if (session == null ||
+        (session['expires'] as int) <= now().millisecondsSinceEpoch) {
+      return null;
+    }
+    return users.firstWhere((u) => u['id'] == session['user']);
+  }
+
+  Json? _profile(Json? user) => user == null
+      ? null
+      : {'id': user['id'], 'email': user['email'], 'role': user['role']};
+
+  static String dateKey(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  static DateTime parseDay(String value) {
+    final date = DateTime.tryParse('${value}T00:00:00Z');
+    if (date == null || dateKey(date) != value) {
+      throw const TrailError('invalidDates');
+    }
+    return date;
+  }
+
+  static bool overlaps(Json order, String start, String end) =>
+      order['status'] != 'cancelled' &&
+      (order['start'] as String).compareTo(end) < 0 &&
+      (order['end'] as String).compareTo(start) > 0;
+
+  void _require(bool valid, [String code = 'invalidInput']) {
+    if (!valid) throw TrailError(code);
+  }
+
+  Json _car(dynamic id) => cars.firstWhere(
+    (c) => c['id'] == id,
+    orElse: () => throw const TrailError('notFound'),
+  );
+
+  Json execute(String action, Json input, [String? token]) {
+    final user = _identity(token);
+    final admin = user?['role'] == 'admin';
+    switch (action) {
+      case 'snapshot':
+        return {
+          'user': _profile(user),
+          'settings': settings,
+          'cars': cars
+              .where(
+                (c) =>
+                    admin ||
+                    (c['active'] == true &&
+                        (c['owner'] == null || settings['market'] == true)),
+              )
+              .toList(),
+          'orders': orders
+              .where(
+                (o) =>
+                    admin ||
+                    o['user'] == user?['id'] ||
+                    (o['owner'] != null && o['owner'] == user?['id']),
+              )
+              .map((o) {
+                if (admin || o['user'] == user?['id']) return o;
+                return Json.of(o)
+                  ..remove('email')
+                  ..remove('user');
+              })
+              .toList(),
+          'owned': user == null
+              ? []
+              : cars.where((c) => c['owner'] == user['id']).toList(),
+        };
+      case 'availability':
+        final car = _car(input['car']);
+        _require(
+          admin ||
+              (car['active'] == true &&
+                  (car['owner'] == null || settings['market'] == true)),
+          'notFound',
+        );
+        return {
+          'ranges': [
+            for (final o in orders)
+              if (o['car'] == car['id'] && o['status'] != 'cancelled')
+                {'start': o['start'], 'end': o['end']},
+          ],
+        };
+      case 'register':
+        addAccount(input['email'] as String, input['password'] as String);
+        return {};
+      case 'login':
+        final email = (input['email'] as String).trim().toLowerCase();
+        final password = input['password'] as String;
+        _require(
+          email.length <= 254 && password.length <= 128,
+          'invalidCredentials',
+        );
+        final matches = users.where((u) => u['email'] == email);
+        final account = matches.firstOrNull;
+        final derived = _hash(
+          password,
+          account?['salt'] ?? 'AAAAAAAAAAAAAAAAAAAAAA==',
+        );
+        _require(
+          account != null && _equal(derived, account['hash']),
+          'invalidCredentials',
+        );
+        final fresh = _token();
+        sessions.removeWhere(
+          (_, s) => s['expires'] <= now().millisecondsSinceEpoch,
+        );
+        sessions[_sessionKey(fresh)] = {
+          'user': account!['id'],
+          'expires': now().add(const Duration(days: 7)).millisecondsSinceEpoch,
+        };
+        return {'token': fresh};
+      case 'logout':
+        if (token != null) sessions.remove(_sessionKey(token));
+        return {};
+      case 'book':
+        _require(user != null, 'signInRequired');
+        final car = _car(input['car']);
+        _require(
+          car['active'] == true &&
+              (car['owner'] == null || settings['market'] == true),
+          'notFound',
+        );
+        final mode = input['mode'];
+        _require(
+          (mode == 'driver' || mode == 'self') && settings[mode] == true,
+          'modeDisabled',
+        );
+        final start = input['start'] as String;
+        final end = input['end'] as String;
+        final startDate = parseDay(start);
+        final days = parseDay(end).difference(startDate).inDays;
+        final today = now().toUtc().add(const Duration(hours: 6));
+        _require(
+          days >= 1 &&
+              days <= 30 &&
+              start.compareTo(dateKey(today)) >= 0 &&
+              startDate.difference(parseDay(dateKey(today))).inDays <= 365,
+          'invalidDates',
+        );
+        _require(
+          !orders.any((o) => o['car'] == car['id'] && overlaps(o, start, end)),
+          'datesTaken',
+        );
+        final total =
+            days *
+            ((car['rate'] as int) +
+                (mode == 'driver' ? settings['driverRate'] as int : 0));
+        orders.add({
+          'id': _token(9),
+          'user': user!['id'],
+          'email': user['email'],
+          'car': car['id'],
+          'model': car['model'],
+          'edition': car['edition'],
+          'start': start,
+          'end': end,
+          'mode': mode,
+          'total': total,
+          'usdRate': settings['usdRate'],
+          'status': 'pending',
+          'owner': car['owner'],
+          'commission': car['owner'] == null
+              ? 0
+              : (total * settings['commission'] / 100).round(),
+        });
+        return {};
+      case 'status':
+        _require(user != null, 'signInRequired');
+        final order = orders.firstWhere(
+          (o) => o['id'] == input['id'] && (admin || o['user'] == user?['id']),
+          orElse: () => throw const TrailError('notFound'),
+        );
+        final next = input['status'];
+        final current = order['status'];
+        _require(
+          (next == 'cancelled' &&
+                  (current == 'pending' ||
+                      (admin && current == 'confirmed'))) ||
+              (admin &&
+                  ((next == 'confirmed' && current == 'pending') ||
+                      (next == 'completed' && current == 'confirmed'))),
+        );
+        order['status'] = next;
+        return {};
+      case 'settings':
+        _require(admin, 'forbidden');
+        final fee = input['driverRate'];
+        final fx = input['usdRate'];
+        final commission = input['commission'];
+        _require(
+          fee is int &&
+              fee >= 0 &&
+              fee <= 100000 &&
+              fx is num &&
+              fx.isFinite &&
+              fx >= 1 &&
+              fx <= 1000 &&
+              commission is int &&
+              commission >= 0 &&
+              commission <= 100,
+        );
+        for (final key in ['driver', 'self', 'market']) {
+          _require(input[key] is bool);
+        }
+        settings.addAll({for (final key in settings.keys) key: input[key]});
+        return {};
+      case 'saveCar':
+        _require(
+          admin || (user != null && settings['market'] == true),
+          'forbidden',
+        );
+        final id = input['id'];
+        final existing = id == null ? null : _car(id);
+        _require(
+          admin || existing == null || existing['owner'] == user?['id'],
+          'forbidden',
+        );
+        final rate = input['rate'];
+        final seats = input['seats'];
+        _require(
+          rate is int &&
+              rate >= 1 &&
+              rate <= 1000000 &&
+              seats is int &&
+              seats >= 1 &&
+              seats <= 12 &&
+              input['active'] is bool,
+        );
+        final fields = <String, dynamic>{};
+        for (final key in ['model', 'edition', 'engine']) {
+          final value = (input[key] as String).trim();
+          _require(value.isNotEmpty && value.length <= 65);
+          fields[key] = value;
+        }
+        final image = input['image'];
+        _require(['trail', 'limited', 'trd', 'rubicon', ''].contains(image));
+        final car =
+            existing ??
+            <String, dynamic>{
+              'id': _token(9),
+              'owner': admin ? null : user!['id'],
+            };
+        car.addAll({
+          ...fields,
+          'rate': rate,
+          'seats': seats,
+          'image': admin ? image : '',
+          'active': admin ? input['active'] : false,
+        });
+        if (existing == null) cars.add(car);
+        return {};
+      default:
+        throw const TrailError('notFound');
+    }
+  }
+}

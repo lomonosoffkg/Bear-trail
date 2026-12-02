@@ -1,0 +1,703 @@
+import 'package:flutter/material.dart';
+
+import '../core/engine.dart';
+import '../core/store.dart';
+import 'profile.dart';
+import 'style.dart';
+
+class FleetView extends StatefulWidget {
+  const FleetView({super.key, required this.store, required this.onBooked});
+  final TrailStore store;
+  final VoidCallback onBooked;
+
+  @override
+  State<FleetView> createState() => _FleetViewState();
+}
+
+class _FleetViewState extends State<FleetView> {
+  final _fleet = GlobalKey();
+  int filter = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final t = store.t;
+    final market = store.settings['market'] == true;
+    final cars = store.cars
+        .where(
+          (car) =>
+              car['active'] == true &&
+              (car['owner'] == null || market) &&
+              (!market ||
+                  filter == 0 ||
+                  (filter == 1) == (car['owner'] == null)),
+        )
+        .toList();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(22),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 365),
+            child: Stack(
+              children: [
+                const Positioned.fill(
+                  child: CarPhoto('hero', alignment: Alignment(0.35, 0)),
+                ),
+                const Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: [0, .38, .72, 1],
+                        colors: [
+                          Color(0x70151A16),
+                          Color(0x08151A16),
+                          Color(0xC2151A16),
+                          Color(0xFA151A16),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: ink.withValues(alpha: .85),
+                          border: Border.all(color: sand.withValues(alpha: .6)),
+                          borderRadius: BorderRadius.circular(30),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 7,
+                          ),
+                          child: Text(
+                            t('tag'),
+                            style: const TextStyle(
+                              color: sand,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 145),
+                      Text(
+                        t('headline'),
+                        style: const TextStyle(
+                          fontFamily: 'Oswald',
+                          fontSize: 50,
+                          fontWeight: FontWeight.w700,
+                          height: 1.04,
+                          letterSpacing: -.7,
+                        ),
+                      ),
+                      const SizedBox(height: 9),
+                      Text(
+                        t('hero'),
+                        style: const TextStyle(
+                          color: cream,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      FilledButton.icon(
+                        icon: const Icon(Icons.arrow_downward, size: 17),
+                        onPressed: () => Scrollable.ensureVisible(
+                          _fleet.currentContext!,
+                          duration: const Duration(milliseconds: 380),
+                        ),
+                        label: Text(t('explore')),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 22),
+        Row(
+          key: _fleet,
+          children: [
+            Expanded(child: SectionTitle(t('fleet'))),
+            Text(
+              cars.length.toString().padLeft(2, '0'),
+              style: const TextStyle(
+                color: sand,
+                fontFamily: 'Oswald',
+                fontSize: 22,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (market)
+          Wrap(
+            spacing: 7,
+            children: [
+              for (final (index, title) in [
+                'all',
+                'ownFleet',
+                'partners',
+              ].indexed)
+                ChoiceChip(
+                  label: Text(t(title)),
+                  selected: filter == index,
+                  onSelected: (_) => setState(() => filter = index),
+                ),
+            ],
+          ),
+        if (cars.isEmpty)
+          Padding(padding: const EdgeInsets.all(20), child: Text(t('noCars'))),
+        for (final car in cars)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 13),
+            child: _FleetCard(
+              store: store,
+              car: car,
+              onTap: () async {
+                final booked = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) => VehicleView(store: store, id: car['id']),
+                  ),
+                );
+                if (booked == true && mounted) widget.onBooked();
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _FleetCard extends StatelessWidget {
+  const _FleetCard({
+    required this.store,
+    required this.car,
+    required this.onTap,
+  });
+  final TrailStore store;
+  final Json car;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Card(
+    clipBehavior: Clip.antiAlias,
+    color: panel,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(17),
+      side: const BorderSide(color: edge),
+    ),
+    margin: EdgeInsets.zero,
+    child: InkWell(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: 2.05,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                CarPhoto(car['image']),
+                Positioned(
+                  top: 12,
+                  left: 12,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ink.withValues(alpha: .9),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      car['edition'],
+                      style: const TextStyle(
+                        color: sand,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 13),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        car['model'],
+                        style: const TextStyle(
+                          fontFamily: 'Oswald',
+                          fontWeight: FontWeight.w600,
+                          fontSize: 23,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        '4×4  ·  ${car['seats']} ${store.t('seats')}',
+                        style: const TextStyle(color: muted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      store.money(car['rate']),
+                      style: const TextStyle(
+                        color: sand,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      '/ ${store.t('day')}',
+                      style: const TextStyle(color: muted, fontSize: 11),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 5),
+                const Icon(Icons.chevron_right, color: sand, size: 19),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class VehicleView extends StatefulWidget {
+  const VehicleView({super.key, required this.store, required this.id});
+  final TrailStore store;
+  final String id;
+  @override
+  State<VehicleView> createState() => _VehicleViewState();
+}
+
+class _VehicleViewState extends State<VehicleView> {
+  late Future<Json> availability;
+  DateTimeRange? dates;
+  String? mode;
+
+  @override
+  void initState() {
+    super.initState();
+    availability = widget.store.availability(widget.id);
+  }
+
+  void reload() =>
+      setState(() => availability = widget.store.availability(widget.id));
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.store,
+    builder: (context, _) {
+      final s = widget.store;
+      final t = s.t;
+      final car = s.cars.where((c) => c['id'] == widget.id).firstOrNull;
+      final modes = [
+        'self',
+        'driver',
+      ].where((key) => s.settings[key] == true).toList();
+      final option = modes.contains(mode) ? mode : modes.firstOrNull;
+      final range = dates;
+      final total = range == null || car == null
+          ? 0
+          : range.duration.inDays *
+                (car['rate'] +
+                    (option == 'driver' ? s.settings['driverRate'] : 0));
+      return Scaffold(
+        appBar: AppBar(title: Text(car?['model'] ?? t('fleet'))),
+        body: car == null
+            ? Center(child: Text(t('notFound')))
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(18, 6, 18, 30),
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: AspectRatio(
+                      aspectRatio: 1.55,
+                      child: CarPhoto(car['image']),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    car['edition'],
+                    style: const TextStyle(
+                      color: sand,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  SectionTitle(car['model']),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 7,
+                    children: [
+                      for (final spec in [
+                        '4×4',
+                        car['engine'],
+                        t('automatic'),
+                        '${car['seats']} ${t('seats')}',
+                      ])
+                        Chip(label: Text(spec)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    '${s.money(car['rate'])} / ${t('day')}',
+                    style: const TextStyle(
+                      color: sand,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  SectionTitle(t('av')),
+                  const SizedBox(height: 10),
+                  FutureBuilder<Json>(
+                    future: availability,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState != ConnectionState.done) {
+                        return const LinearProgressIndicator();
+                      }
+                      if (snapshot.hasError) {
+                        final error = snapshot.error;
+                        return OutlinedButton(
+                          onPressed: reload,
+                          child: Text(
+                            '${t(error is TrailError ? error.code : 'networkError')} · ${t('retry')}',
+                          ),
+                        );
+                      }
+                      final ranges = (snapshot.data!['ranges'] as List)
+                          .cast<Json>();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.calendar_month),
+                            onPressed: () async {
+                              final chosen = await showDialog<DateTimeRange>(
+                                context: context,
+                                builder: (_) =>
+                                    _Calendar(store: s, ranges: ranges),
+                              );
+                              if (chosen != null && mounted) {
+                                setState(() => dates = chosen);
+                              }
+                            },
+                            label: Text(
+                              range == null
+                                  ? t('dates')
+                                  : '${TrailEngine.dateKey(range.start)}  →  ${TrailEngine.dateKey(range.end)}',
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            t('datesHint'),
+                            style: const TextStyle(color: muted, fontSize: 12),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  if (modes.isEmpty) Text(t('limitedModes')),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final key in modes)
+                        ChoiceChip(
+                          label: Text(
+                            key == 'driver'
+                                ? '${t(key)} +${s.money(s.settings['driverRate'])}'
+                                : t(key),
+                          ),
+                          selected: option == key,
+                          onSelected: (_) => setState(() => mode = key),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 15),
+                  if (range != null && option != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        '${t('total')}  ${s.money(total)}',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  FilledButton(
+                    onPressed: range == null || option == null || s.busy
+                        ? null
+                        : () async {
+                            if (s.user == null) {
+                              if (await showAuth(context, s) != true ||
+                                  !context.mounted) {
+                                return;
+                              }
+                            }
+                            final ok = await s.mutate('book', {
+                              'car': widget.id,
+                              'mode': option,
+                              'start': TrailEngine.dateKey(range.start),
+                              'end': TrailEngine.dateKey(range.end),
+                            });
+                            if (!context.mounted) return;
+                            if (ok) {
+                              notice(context, t('booked'));
+                              Navigator.of(context).pop(true);
+                            } else {
+                              notice(context, t(s.error ?? 'error'));
+                              reload();
+                            }
+                          },
+                    child: Text(s.busy ? '…' : t('book')),
+                  ),
+                ],
+              ),
+      );
+    },
+  );
+}
+
+class _Calendar extends StatefulWidget {
+  const _Calendar({required this.store, required this.ranges});
+  final TrailStore store;
+  final List<Json> ranges;
+  @override
+  State<_Calendar> createState() => _CalendarState();
+}
+
+class _CalendarState extends State<_Calendar> {
+  final today = TrailEngine.parseDay(
+    TrailEngine.dateKey(DateTime.now().toUtc().add(const Duration(hours: 6))),
+  );
+  late DateTime month = DateTime.utc(today.year, today.month);
+  DateTime? start;
+  DateTime? end;
+
+  bool blocked(DateTime day) =>
+      intersects(day, day.add(const Duration(days: 1)));
+  bool intersects(DateTime first, DateTime last) => widget.ranges.any(
+    (r) => TrailEngine.overlaps(
+      r,
+      TrailEngine.dateKey(first),
+      TrailEngine.dateKey(last),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.store.t;
+    final lang = widget.store.language;
+    final names = switch (lang) {
+      'ky' => ['Дү', 'Ше', 'Ша', 'Бе', 'Жу', 'Иш', 'Же'],
+      'en' => ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'],
+      _ => ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
+    };
+    final monthLabel = lang == 'ky'
+        ? '${['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'][month.month - 1]} ${month.year}'
+        : MaterialLocalizations.of(context).formatMonthYear(month);
+    final first = month.weekday - 1;
+    final count = DateTime.utc(month.year, month.month + 1, 0).day;
+    return AlertDialog(
+      title: Text(t('dates')),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                t(start == null || end != null ? 'start' : 'end'),
+                style: const TextStyle(color: sand),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    tooltip: lang == 'ky'
+                        ? 'Мурунку ай'
+                        : MaterialLocalizations.of(
+                            context,
+                          ).previousMonthTooltip,
+                    onPressed:
+                        month.year == today.year && month.month == today.month
+                        ? null
+                        : () => setState(
+                            () => month = DateTime.utc(
+                              month.year,
+                              month.month - 1,
+                            ),
+                          ),
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Flexible(
+                    child: Text(monthLabel, textAlign: TextAlign.center),
+                  ),
+                  IconButton(
+                    tooltip: lang == 'ky'
+                        ? 'Кийинки ай'
+                        : MaterialLocalizations.of(context).nextMonthTooltip,
+                    onPressed:
+                        DateTime.utc(
+                              month.year,
+                              month.month + 1,
+                            ).difference(today).inDays >
+                            395
+                        ? null
+                        : () => setState(
+                            () => month = DateTime.utc(
+                              month.year,
+                              month.month + 1,
+                            ),
+                          ),
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  for (final name in names)
+                    Expanded(
+                      child: Center(
+                        child: Text(
+                          name,
+                          style: const TextStyle(color: muted, fontSize: 11),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              for (var row = 0; row * 7 < first + count; row++)
+                Row(
+                  children: [
+                    for (var column = 0; column < 7; column++)
+                      Expanded(
+                        child: _day(row * 7 + column - first + 1, count),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 8),
+              Text(
+                t('taken'),
+                style: const TextStyle(
+                  color: muted,
+                  fontSize: 12,
+                  decoration: TextDecoration.lineThrough,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t('close')),
+        ),
+        FilledButton(
+          onPressed: end == null
+              ? null
+              : () => Navigator.pop(
+                  context,
+                  DateTimeRange(start: start!, end: end!),
+                ),
+          child: Text(t('confirm')),
+        ),
+      ],
+    );
+  }
+
+  Widget _day(int number, int count) {
+    if (number < 1 || number > count) return const SizedBox(height: 42);
+    final date = DateTime.utc(month.year, month.month, number);
+    final origin = start;
+    final closing = origin != null && end == null && date.isAfter(origin);
+    final occupied = blocked(date);
+    final allowed = closing
+        ? date.difference(origin).inDays <= 30 && !intersects(origin, date)
+        : !occupied &&
+              date.difference(today).inDays >= 0 &&
+              date.difference(today).inDays <= 365;
+    final marked = date == origin || date == end;
+    final inside =
+        origin != null &&
+        end != null &&
+        date.isAfter(origin) &&
+        date.isBefore(end!);
+    return Padding(
+      padding: const EdgeInsets.all(1),
+      child: Semantics(
+        label:
+            '${TrailEngine.dateKey(date)}${occupied ? ' · ${widget.store.t('taken')}' : ''}',
+        selected: marked,
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: !allowed
+              ? null
+              : () => setState(() {
+                  if (closing) {
+                    end = date;
+                  } else {
+                    start = date;
+                    end = null;
+                  }
+                }),
+          child: Container(
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: marked
+                  ? sand
+                  : inside
+                  ? sand.withValues(alpha: .25)
+                  : null,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              '$number',
+              style: TextStyle(
+                color: marked
+                    ? ink
+                    : allowed
+                    ? cream
+                    : muted.withValues(alpha: .55),
+                decoration: occupied ? TextDecoration.lineThrough : null,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
