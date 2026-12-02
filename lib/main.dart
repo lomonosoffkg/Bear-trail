@@ -71,6 +71,36 @@ class _HomeState extends State<Home> {
     final store = widget.store;
     final selected = store.admin || index < 4 ? index : 0;
     final t = store.t;
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final content = SafeArea(
+        bottom: false,
+        child: store.state == null
+            ? Center(
+                child: store.busy || store.error == null
+                    ? const CircularProgressIndicator()
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(t(store.error!)),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: store.initialize,
+                            child: Text(t('retry')),
+                          ),
+                        ],
+                      ),
+              )
+            : switch (selected) {
+                1 => OrdersView(store: store),
+                2 => ProfileView(store: store),
+                3 => RoutesView(store: store, onBooked: () => setState(() => index = 1)),
+                4 => AdminView(store: store),
+                _ => FleetView(
+                  store: store,
+                  onBooked: () => setState(() => index = 1),
+                ),
+              },
+      );
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 22,
@@ -133,36 +163,26 @@ class _HomeState extends State<Home> {
           const SizedBox(width: 8),
         ],
       ),
-      body: SafeArea(
-        bottom: false,
-        child: store.state == null
-            ? Center(
-                child: store.busy || store.error == null
-                    ? const CircularProgressIndicator()
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(t(store.error!)),
-                          const SizedBox(height: 16),
-                          FilledButton(
-                            onPressed: store.initialize,
-                            child: Text(t('retry')),
-                          ),
-                        ],
-                      ),
-              )
-            : switch (selected) {
-                1 => OrdersView(store: store),
-                2 => ProfileView(store: store),
-                3 => RoutesView(store: store, onBooked: () => setState(() => index = 1)),
-                4 => AdminView(store: store),
-                _ => FleetView(
-                  store: store,
-                  onBooked: () => setState(() => index = 1),
-                ),
-              },
-      ),
-      bottomNavigationBar: NavigationBar(
+      body: wide ? Row(children: [
+        NavigationRail(
+          extended: true,
+          selectedIndex: selected,
+          onDestinationSelected: (value) {
+            setState(() => index = value);
+            if (store.state != null && !store.demo) store.refresh();
+          },
+          destinations: [
+            NavigationRailDestination(icon: const Icon(Icons.explore), label: Text(t('fleet'))),
+            NavigationRailDestination(icon: const Icon(Icons.calendar_today), label: Text(t('orders'))),
+            NavigationRailDestination(icon: const Icon(Icons.person), label: Text(t('profile'))),
+            NavigationRailDestination(icon: const Icon(Icons.route), label: Text(t('routes'))),
+            if (store.admin) NavigationRailDestination(icon: const Icon(Icons.tune), label: Text(t('admin'))),
+          ],
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1200), child: content))),
+      ]) : content,
+      bottomNavigationBar: wide ? null : NavigationBar(
         selectedIndex: selected,
         onDestinationSelected: (value) {
           setState(() => index = value);

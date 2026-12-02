@@ -1,0 +1,23 @@
+name: Bear Trail Web
+on:
+  push:
+    branches: [web]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+      - run: flutter create --platforms=web --project-name bear_trail .
+      - run: flutter pub get
+      - run: flutter build web --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bear-Trail-Web
+          path: build/web
+          if-no-files-found: error
