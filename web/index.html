@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#20251b" />
+    <meta
+      name="description"
+      content="Подготовленные Toyota 4Runner и Jeep Rubicon для путешествий по Кыргызстану. Маршруты, снаряжение и бронирование Bear Trail."
+    />
+    <title>Bear Trail — 4×4 Кыргызстан</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <header class="header">
+      <div class="wrap nav">
+        <a class="brand" href="#top" aria-label="Bear Trail"
+          ><span class="badge" aria-hidden="true"></span
+          ><span>BEAR TRAIL<small>4×4 KYRGYZSTAN</small></span></a
+        >
+        <nav class="navlinks" aria-label="Bear Trail">
+          <a href="#fleet" data-t="fleet">Автопарк</a
+          ><a href="#routes" data-t="routes">Маршруты</a
+          ><a href="#compare" data-t="compare">Сравнение</a
+          ><a href="#partners" data-t="partners">Партнёрам</a>
+        </nav>
+        <div class="navtools">
+          <select id="language" aria-label="Language">
+            <option value="ru">RU</option>
+            <option value="en">EN</option>
+            <option value="ky">KY</option>
+          </select>
+          <button type="button" class="outline account" data-action="account">
+            <span class="account-icon" aria-hidden="true"></span>
+            <span data-t="account">Войти</span>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main id="top">
+      <section class="hero">
+        <div class="wrap hero-inner">
+          <div class="eyebrow">
+            <span></span><span data-t="kyrgyzstan">БИШКЕК · КЫРГЫЗСТАН</span>
+          </div>
+          <h1>
+            <span data-t="heroLine1">ТУДА, ГДЕ</span><br /><em
+              data-t="heroLine2"
+              >НЕТ ДОРОГ.</em
+            >
+          </h1>
+          <p data-t="heroCopy">
+            Подготовленные внедорожники для путешествий по Кыргызстану. От
+            берегов Иссык-Куля до перевалов Тянь-Шаня.
+          </p>
+          <div class="hero-actions">
+            <a class="button primary" href="#search" data-t="pick"
+              >Подобрать авто</a
+            ><a class="button light" href="#routes" data-t="viewRoutes"
+              >Смотреть маршруты</a
+            >
+          </div>
+        </div>
+      </section>
+      <div class="wrap search-wrap">
+        <form class="search" id="search">
+          <label
+            ><span data-t="start">Дата получения</span
+            ><input type="date" name="start" required
+          /></label>
+          <label
+            ><span data-t="end">Дата возврата</span
+            ><input type="date" name="end" required
+          /></label>
+          <label
+            ><span data-t="mode">Тип аренды</span
+            ><select name="mode">
+              <option value="self" data-t="self">Без водителя</option>
+              <option value="driver" data-t="driver">С водителем</option>
+            </select></label
+          >
+          <button class="primary" data-t="find">Найти автомобиль</button>
+          <p class="feedback" id="search-feedback" role="status" hidden></p>
+        </form>
+      </div>
+      <section class="wrap section" id="fleet">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow dark">
+              <span></span><span data-t="fleetTag">ВНЕДОРОЖНИКИ 4×4</span>
+            </div>
+            <h2 data-t="ourFleet">Наш автопарк</h2>
+          </div>
+          <div class="filters" id="filters" aria-label="Toyota / Jeep"></div>
+        </div>
+        <div id="cars" class="car-grid" aria-live="polite"></div>
+      </section>
+      <section class="route-section" id="routes">
+        <div class="wrap section">
+          <div class="eyebrow">
+            <span></span
+            ><span data-t="routesTag">ПУТЕШЕСТВИЯ ПО КЫРГЫЗСТАНУ</span>
+          </div>
+          <h2 data-t="readyRoutes">Готовые маршруты</h2>
+          <div id="route-grid" class="route-grid"></div>
+        </div>
+      </section>
+      <section class="wrap section" id="compare">
+        <div class="eyebrow dark">
+          <span></span><span data-t="compareTag">УСЛОВИЯ АРЕНДЫ</span>
+        </div>
+        <h2 data-t="compareTitle">Сравните предложения</h2>
+        <p class="muted" data-t="compareInfo"></p>
+        <div class="table-scroll"><table id="comparison"></table></div>
+      </section>
+      <section class="partner" id="partners">
+        <div class="wrap partner-inner">
+          <div>
+            <div class="eyebrow">
+              <span></span><span data-t="partners">Партнёрам</span>
+            </div>
+            <h2 data-t="ownCar">У вас есть внедорожник?</h2>
+            <p data-t="partnerInfo"></p>
+          </div>
+          <button
+            class="primary"
+            type="button"
+            data-action="partner"
+            data-t="apply"
+          >
+            Подать заявку
+          </button>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap footer-inner">
+        <a class="brand" href="#top"
+          ><span class="badge" aria-hidden="true"></span
+          ><span>BEAR TRAIL<small>4×4 KYRGYZSTAN</small></span></a
+        ><span data-t="kyrgyzstan">БИШКЕК · КЫРГЫЗСТАН</span
+        ><button
+          class="outline"
+          type="button"
+          data-action="account"
+          data-t="cabinet"
+        >
+          Личный кабинет
+        </button>
+      </div>
+    </footer>
+    <dialog id="dialog" aria-labelledby="dialog-title">
+      <div class="dialog-top">
+        <h2 id="dialog-title"></h2>
+        <button
+          type="button"
+          data-action="close"
+          class="close"
+          aria-label="Close"
+        >
+          ×
+        </button>
+      </div>
+      <div id="dialog-body"></div>
+      <p id="dialog-feedback" class="feedback" role="status" hidden></p>
+    </dialog>
+    <noscript
+      >Для бронирования включите JavaScript. / Enable JavaScript to book. /
+      Ээлеп коюу үчүн JavaScript иштетиңиз.</noscript
+    >
+  </body>
+</html>

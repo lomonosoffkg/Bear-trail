@@ -1,0 +1,11 @@
+{
+  "name": "bear-trail-web",
+  "private": true,
+  "scripts": {
+    "dev": "node server.mjs",
+    "test": "node --test test.e2e.cjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.58.2"
+  }
+}
