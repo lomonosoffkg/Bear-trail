@@ -55,7 +55,9 @@ void main() {
       await tester.tap(find.byTooltip('Язык'));
       await tester.pumpAndSettle();
       expect(find.text('Кыргызча'), findsOneWidget);
-      await tester.tap(find.text('Кыргызча'));
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'Кыргызча'),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Брондоолор'), findsOneWidget);
     },
