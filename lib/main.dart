@@ -7,6 +7,7 @@ import 'core/store.dart';
 import 'features/fleet.dart';
 import 'features/profile.dart';
 import 'features/style.dart';
+import 'features/routes.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -68,7 +69,7 @@ class _HomeState extends State<Home> {
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
-    final selected = store.admin || index < 3 ? index : 0;
+    final selected = store.admin || index < 4 ? index : 0;
     final t = store.t;
     return Scaffold(
       appBar: AppBar(
@@ -153,7 +154,8 @@ class _HomeState extends State<Home> {
             : switch (selected) {
                 1 => OrdersView(store: store),
                 2 => ProfileView(store: store),
-                3 => AdminView(store: store),
+                3 => RoutesView(store: store, onBooked: () => setState(() => index = 1)),
+                4 => AdminView(store: store),
                 _ => FleetView(
                   store: store,
                   onBooked: () => setState(() => index = 1),
@@ -184,6 +186,7 @@ class _HomeState extends State<Home> {
             selectedIcon: const Icon(Icons.person, color: sand),
             label: t('profile'),
           ),
+          NavigationDestination(icon: const Icon(Icons.route_outlined), label: t('routes')),
           if (store.admin)
             NavigationDestination(
               icon: const Icon(Icons.tune),

@@ -4,6 +4,11 @@ String word(String language, String key) =>
     words[key]?[languages.indexOf(language)] ?? key;
 
 const words = <String, List<String>>{
+  'routes': ['Маршруты','Routes','Маршруттар'],
+  'routeSeason': ['Сезон','Season','Мезгил'],
+  'routeGear': ['Снаряжение','Equipment','Жабдык'],
+  'routeCars': ['Выбрать внедорожник','Choose a 4×4','Унаа тандоо'],
+  'routeWarning': ['Примерный маршрут, не навигация. Перед выездом уточните погоду, состояние дорог, пропуска и доступность связи.','Suggested itinerary, not navigation. Check weather, road conditions, permits and communications before departure.','Бул болжолдуу маршрут. Жолго чыгардан мурда аба ырайын, жолду, уруксаттарды жана байланышты текшериңиз.'],
   'addExtra': ['Добавить услугу','Add service','Кызмат кошуу'],
   'deleteExtra': ['Удалить услугу','Delete service','Кызматты өчүрүү'],
   'extraName': ['Название','Name','Аталышы'],
