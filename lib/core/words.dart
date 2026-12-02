@@ -4,6 +4,19 @@ String word(String language, String key) =>
     words[key]?[languages.indexOf(language)] ?? key;
 
 const words = <String, List<String>>{
+  'routeAdd': ["Добавить маршрут","Add route","Маршрут кошуу"],
+  'routePlan': ["Программа по дням","Daily itinerary","Күндөр боюнча план"],
+  'routeFieldname': ["Название","Name","Аталышы"],
+  'routeFieldduration': ["Длительность и сложность","Duration and difficulty","Узактыгы жана татаалдыгы"],
+  'routeFieldpath': ["Путь","Route","Жол"],
+  'routeFieldseason': ["Сезон","Season","Мезгил"],
+  'routeFieldgear': ["Снаряжение","Equipment","Жабдык"],
+  'routeFieldplan': ["Программа","Itinerary","План"],
+  'routeFieldstops': ["Ночёвки, заправки, кемпинги","Stays, fuel, camps","Түнөк, май куюу, кемпинг"],
+  'routeLinkphoto': ["Фото HTTPS","Photo HTTPS","Сүрөт HTTPS"],
+  'routeLinkvideo': ["Видео HTTPS","Video HTTPS","Видео HTTPS"],
+  'routeLinkgpx': ["GPS-трек HTTPS","GPS track HTTPS","GPS трек HTTPS"],
+  'routeLinkmap': ["Карта HTTPS","Map HTTPS","Карта HTTPS"],
   'routes': ['Маршруты','Routes','Маршруттар'],
   'routeSeason': ['Сезон','Season','Мезгил'],
   'routeGear': ['Снаряжение','Equipment','Жабдык'],

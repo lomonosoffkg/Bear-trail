@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import '../core/store.dart';
+import '../core/engine.dart';
 import 'fleet.dart';
 import 'style.dart';
 
-const itineraries = [[["Ала-Арча","Ala-Archa","Ала-Арча"],["1 день · лёгкий","1 day · easy","1 күн · жеңил"],["Бишкек → Ала-Арча → Бишкек","Bishkek → Ala-Archa → Bishkek","Бишкек → Ала-Арча → Бишкек"],["Круглый год, по погоде","Year-round, weather permitting","Жыл бою, аба ырайына жараша"],["Тёплая одежда, аптечка","Warm clothing, first aid kit","Жылуу кийим, аптечка"]],[["Иссык-Куль","Issyk-Kul","Ысык-Көл"],["4–5 дней · умеренный","4–5 days · moderate","4–5 күн · орточо"],["Бишкек → Бурана → Боконбаево → Сказка → Каракол → Чолпон-Ата → Бишкек","Bishkek → Burana → Bokonbaevo → Skazka → Karakol → Cholpon-Ata → Bishkek","Бишкек → Бурана → Бөкөнбаев → Сказка → Каракол → Чолпон-Ата → Бишкек"],["Май–сентябрь","May–September","Май–сентябрь"],["Холодильник, кемпинговый комплект","Fridge, camping kit","Муздаткыч, кемпинг жабдыктары"]],[["Сон-Куль","Son-Kul","Соң-Көл"],["3–4 дня · повышенная сложность","3–4 days · challenging","3–4 күн · татаал"],["Бишкек → Кочкор → Сон-Куль → Кочкор → Бишкек","Bishkek → Kochkor → Son-Kul → Kochkor → Bishkek","Бишкек → Кочкор → Соң-Көл → Кочкор → Бишкек"],["Июнь–сентябрь, при открытых перевалах","June–September, passes permitting","Июнь–сентябрь, ашуулар ачык болсо"],["Тёплый спальник, спутниковая связь","Warm sleeping bag, satellite communications","Жылуу уктоочу кап, спутник байланышы"]],[["Таш-Рабат","Tash Rabat","Таш-Рабат"],["4–5 дней · повышенная сложность","4–5 days · challenging","4–5 күн · татаал"],["Бишкек → Кочкор → Нарын → Таш-Рабат → Нарын → Бишкек","Bishkek → Kochkor → Naryn → Tash Rabat → Naryn → Bishkek","Бишкек → Кочкор → Нарын → Таш-Рабат → Нарын → Бишкек"],["Июнь–сентябрь","June–September","Июнь–сентябрь"],["Запас воды, тёплая одежда, связь","Water, warm clothing, communications","Суу, жылуу кийим, байланыш"]],[["Джети-Огуз и Барскоон","Jeti-Oguz and Barskoon","Жети-Өгүз жана Барскоон"],["3–4 дня · умеренный","3–4 days · moderate","3–4 күн · орточо"],["Бишкек → Барскоон → Джети-Огуз → Каракол → Бишкек","Bishkek → Barskoon → Jeti-Oguz → Karakol → Bishkek","Бишкек → Барскоон → Жети-Өгүз → Каракол → Бишкек"],["Июнь–сентябрь","June–September","Июнь–сентябрь"],["Аптечка, кемпинговый комплект","First aid kit, camping kit","Аптечка, кемпинг жабдыктары"]]];
 
 class RoutesView extends StatelessWidget {
   const RoutesView({super.key, required this.store, required this.onBooked});
@@ -11,22 +11,32 @@ class RoutesView extends StatelessWidget {
   final VoidCallback onBooked;
   @override
   Widget build(BuildContext context) {
-    final lang = ['ru','en','ky'].indexOf(store.language);
+    final lang = store.language;
     final t = store.t;
     return ListView(padding: const EdgeInsets.all(18), children: [
       SectionTitle(t('routes')),
       const SizedBox(height: 12),
-      for (final route in itineraries)
+      for (final route in store.list('routes').where((r) => r['active'] == true))
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Icon(Icons.terrain, color: sand, size: 32),
-            SectionTitle(route[0][lang]),
-            Text(route[1][lang], style: const TextStyle(color: sand)),
+            if ((route['photo'] as String? ?? '').isNotEmpty)
+              Image.network(route['photo'], height: 160, width: double.infinity, fit: BoxFit.cover,
+                errorBuilder: (_, error, stack) => const Icon(Icons.terrain, color: sand, size: 32))
+            else const Icon(Icons.terrain, color: sand, size: 32),
+            SectionTitle(route['fields']['name'][lang]),
+            Text(route['fields']['duration'][lang], style: const TextStyle(color: sand)),
             const SizedBox(height: 8),
-            Text(route[2][lang]),
+            Text(route['fields']['path'][lang]),
             const SizedBox(height: 8),
-            Text('${t('routeSeason')}: ${route[3][lang]}'),
-            Text('${t('routeGear')}: ${route[4][lang]}'),
+            Text('${t('routeSeason')}: ${route['fields']['season'][lang]}'),
+            Text('${t('routeGear')}: ${route['fields']['gear'][lang]}'),
+            ExpansionTile(title: Text(t('routePlan')), children: [
+              Text(route['fields']['plan']?[lang] ?? ''),
+              Text(route['fields']['stops']?[lang] ?? ''),
+              for (final key in ['map','video','gpx'])
+                if ((route[key] as String? ?? '').isNotEmpty)
+                  SelectableText('${t('routeLink'+key)}: ${route[key]}'),
+            ]),
             const SizedBox(height: 12),
             FilledButton(onPressed: () async {
               final id = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
@@ -46,5 +56,50 @@ class RoutesView extends StatelessWidget {
         ))),
       Text(t('routeWarning'), style: const TextStyle(color: muted)),
     ]);
+  }
+}
+
+class RouteAdmin extends StatelessWidget {
+  const RouteAdmin({super.key, required this.store});
+  final TrailStore store;
+  @override
+  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(18), children: [
+    FilledButton.icon(onPressed: store.busy ? null : () => edit(context, {}), icon: const Icon(Icons.add), label: Text(store.t('routeAdd'))),
+    for (final route in store.list('routes'))
+      ListTile(title: Text(route['fields']['name'][store.language]), trailing: Icon(route['active'] == true ? Icons.check_circle : Icons.block),
+        onTap: store.busy ? null : () => edit(context, route)),
+  ]);
+  Future<void> edit(BuildContext context, Json route) async {
+    const keys = ['name','duration','path','season','gear','plan','stops'];
+    const langs = ['ru','en','ky'];
+    final controllers = {for (final k in keys) for (final l in langs) '$k-$l': TextEditingController(text: route['fields']?[k]?[l] ?? '')};
+    final links = {for (final k in ['photo','video','gpx','map']) k: TextEditingController(text: route[k] ?? '')};
+    var active = route['active'] != false;
+    final result = await showDialog<Json>(context: context, builder: (context) => StatefulBuilder(builder: (context,setState) => AlertDialog(
+      title: Text(store.t('routes')),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        SwitchListTile(title: Text(store.t('active')), value: active, onChanged: (v) => setState(() => active = v)),
+        for (final k in keys) for (final l in langs)
+          TextField(controller: controllers['$k-$l'], maxLines: k == 'plan' || k == 'stops' ? 3 : 1,
+            decoration: InputDecoration(labelText: '${store.t('routeField'+k)} ($l)')),
+        for (final k in links.keys)
+          TextField(controller: links[k], decoration: InputDecoration(labelText: store.t('routeLink'+k))),
+      ])),
+      actions: [
+        if (route['id'] != null) TextButton(onPressed: () => Navigator.pop(context, <String,dynamic>{'delete':true,'id':route['id']}), child: Text(store.t('deleteExtra'))),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(store.t('cancel'))),
+        TextButton(onPressed: () {
+          if (langs.any((l) => controllers['name-$l']!.text.trim().isEmpty)) return;
+          Navigator.pop(context, <String,dynamic>{'id':route['id'],'active':active,
+            'fields': {for(final k in keys) k: {for(final l in langs) l: controllers['$k-$l']!.text.trim()}},
+            for(final k in links.keys) k: links[k]!.text.trim()});
+        }, child: Text(store.t('confirm'))),
+      ],
+    )));
+    for (final c in [...controllers.values,...links.values]) { c.dispose(); }
+    if (result != null && context.mounted) {
+      final ok = await store.mutate(result['delete'] == true ? 'deleteRoute' : 'saveRoute',result);
+      if (!ok && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(store.t(store.error ?? 'error'))));
+    }
   }
 }

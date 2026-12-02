@@ -1,3 +1,4 @@
+import 'route_catalog.dart';
 import 'dart:convert';
 import 'dart:math';
 
@@ -85,6 +86,8 @@ class TrailEngine {
     }
     return remaining;
   }
+
+  List get routes => data['routes'] ??= jsonDecode(jsonEncode(defaultRoutes));
 
   String _token([int bytes = 32]) =>
       base64Url.encode(List.generate(bytes, (_) => _random.nextInt(256)));
@@ -176,6 +179,7 @@ class TrailEngine {
           'user': _profile(user),
           'settings': settings,
           'extras': extras,
+          'routes': routes.where((r) => admin || r['active'] == true).toList(),
           'cars': cars
               .where(
                 (c) =>
@@ -360,6 +364,36 @@ class TrailEngine {
         _require(extras.containsKey(input['id']));
         extras[input['id']]['active'] = false;
         extras[input['id']]['deleted'] = true;
+        return {};
+      case 'saveRoute':
+        _require(admin, 'forbidden');
+        final routeId = input['id'];
+        final fields = input['fields'];
+        _require(fields is Map && input['active'] is bool);
+        for (final key in ['name','duration','path','season','gear','plan','stops']) {
+          final values = fields[key];
+          _require(values is Map);
+          for (final lang in ['ru','en','ky']) {
+            _require(values[lang] is String && (values[lang] as String).length <= 4000 &&
+                (key != 'name' || (values[lang] as String).trim().isNotEmpty));
+          }
+        }
+        final links = <String,dynamic>{};
+        for (final key in ['photo','video','gpx','map']) {
+          final value = input[key];
+          _require(value is String && value.length <= 2000);
+          final uri = Uri.tryParse(value as String);
+          _require(value.isEmpty || (uri != null && uri.scheme == 'https' && uri.host.isNotEmpty && uri.userInfo.isEmpty));
+          links[key] = value;
+        }
+        final existingRoute = routes.indexWhere((r) => r['id'] == routeId);
+        _require(routeId == null || existingRoute >= 0);
+        final record = {'id': routeId ?? _token(9), 'active': input['active'], 'fields': fields, ...links};
+        if (existingRoute < 0) { routes.add(record); } else { routes[existingRoute] = record; }
+        return {};
+      case 'deleteRoute':
+        _require(admin, 'forbidden');
+        routes.removeWhere((r) => r['id'] == input['id']);
         return {};
       case 'settings':
         _require(admin, 'forbidden');

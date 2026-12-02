@@ -1,3 +1,4 @@
+import 'routes.dart';
 import '../core/words.dart';
 import 'package:flutter/material.dart';
 
@@ -360,15 +361,17 @@ class AdminView extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = store.t;
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Column(
         children: [
           TabBar(
+            isScrollable: true,
             tabs: [
               Tab(text: t('fleet')),
               Tab(text: t('orders')),
               Tab(text: t('settings')),
               Tab(text: t('extras')),
+              Tab(text: t('routes')),
             ],
           ),
           Expanded(
@@ -399,6 +402,7 @@ class AdminView extends StatelessWidget {
                 OrdersView(store: store, admin: true),
                 _RentalSettings(store),
                 _ExtraSettings(store),
+                RouteAdmin(store: store),
               ],
             ),
           ),
