@@ -164,8 +164,9 @@ class _HomeState extends State<Home> {
         selectedIndex: selected,
         onDestinationSelected: (value) {
           setState(() => index = value);
-          if (widget.store.state != null && !widget.store.demo)
+          if (widget.store.state != null && !widget.store.demo) {
             widget.store.refresh();
+          }
         },
         destinations: [
           NavigationDestination(
