@@ -182,7 +182,18 @@ class TrailEngine {
           'user': _profile(user),
           'settings': settings,
           'extras': extras,
-          'routes': routes.where((r) => admin || r['active'] == true).toList(),
+          'routes': routes.where((r) => admin || r['active'] == true).map((r) {
+            if (admin) return r;
+            return <String, dynamic>{
+              'id': r['id'],
+              'active': r['active'],
+              'fields': r['fields'],
+              'photo': r['photo'],
+              'video': r['video'],
+              'map': r['map'],
+              'gpx': '',
+            };
+          }).toList(),
           'cars': cars
               .where(
                 (c) =>
