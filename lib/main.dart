@@ -207,13 +207,23 @@ class _HomeState extends State<Home> {
   }
 }
 
-class BorderPermitView extends StatelessWidget {
+class BorderPermitView extends StatefulWidget {
   const BorderPermitView({super.key, required this.language});
 
   final String language;
 
+  @override
+  State<BorderPermitView> createState() => _BorderPermitViewState();
+}
+
+class _BorderPermitViewState extends State<BorderPermitView> {
+  final regions = <int>{};
+  DateTimeRange? dates;
+  int travelers = 1;
+  bool urgent = false;
+
   String tr(String ru, String en, String ky) =>
-      language == 'en' ? en : (language == 'ky' ? ky : ru);
+      widget.language == 'en' ? en : (widget.language == 'ky' ? ky : ru);
 
   @override
   Widget build(BuildContext context) {
@@ -260,6 +270,81 @@ class BorderPermitView extends StatelessWidget {
                 subtitle: places.isEmpty ? null : Text(places),
               ),
             ),
+          const SizedBox(height: 16),
+          Text(tr('Черновик заявки', 'Application draft', 'Арыздын долбоору')),
+          for (var i = 0; i < sections.length; i++)
+            CheckboxListTile(
+              title: Text(sections[i].$1),
+              value: regions.contains(i),
+              onChanged: (value) => setState(() {
+                if (value == true) {
+                  regions.add(i);
+                } else {
+                  regions.remove(i);
+                }
+              }),
+            ),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.date_range),
+            label: Text(dates == null
+                ? tr('Даты поездки', 'Travel dates', 'Сапар күндөрү')
+                : '${dates!.start.toIso8601String().substring(0, 10)} — '
+                    '${dates!.end.toIso8601String().substring(0, 10)}'),
+            onPressed: () async {
+              final now = DateTime.now();
+              final today = DateTime(now.year, now.month, now.day);
+              final range = await showDateRangePicker(
+                context: context,
+                firstDate: today,
+                lastDate: DateTime(today.year + 2, today.month, today.day),
+              );
+              if (mounted && range != null) setState(() => dates = range);
+            },
+          ),
+          ListTile(
+            title: Text(tr('Туристы', 'Travelers', 'Туристтер')),
+            subtitle: Text('$travelers'),
+            leading: IconButton(
+              icon: const Icon(Icons.remove),
+              onPressed: travelers > 1 ? () => setState(() => travelers--) : null,
+            ),
+            trailing: IconButton(
+              icon: const Icon(Icons.add),
+              onPressed: travelers < 100 ? () => setState(() => travelers++) : null,
+            ),
+          ),
+          SwitchListTile(
+            title: Text(tr('Срочное сопровождение', 'Urgent assistance', 'Шашылыш жардам')),
+            value: urgent,
+            onChanged: (value) => setState(() => urgent = value),
+          ),
+          if (regions.length == 1)
+            Text('${tr('Предварительная стоимость', 'Estimated assistance fee', 'Болжолдуу баа')}: '
+                '${travelers * (urgent ? 5000 : 2500)} KGS'),
+          if (regions.length > 1)
+            Text(tr('Цена нескольких зон уточняется', 'Multiple-zone quote required', 'Бир нече аймактын баасы такталат')),
+          FilledButton(
+            onPressed: regions.isEmpty || dates == null
+                ? null
+                : () => showDialog<void>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: Text(tr('Черновик готов', 'Draft ready', 'Долбоор даяр')),
+                      content: Text(tr(
+                        'Заявка не отправлена. Онлайн-приём ещё не подключён.',
+                        'Not submitted. Online applications are not enabled yet.',
+                        'Арыз жөнөтүлгөн жок. Онлайн кабыл алуу иштей элек.',
+                      )),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Text('OK'),
+                        ),
+                      ],
+                    ),
+                  ),
+            child: Text(tr('Проверить черновик', 'Review draft', 'Долбоорду текшерүү')),
+          ),
           const SizedBox(height: 16),
           Text(tr('Предварительные тарифы', 'Proposed fees', 'Болжолдуу баалар')),
           Text(tr(
