@@ -70,6 +70,20 @@ void main() {
     expect(latestEmergencyAlerts([cancelled, original]).single, same(cancelled));
   });
 
+  test('malformed sources cannot crash alert deduplication', () {
+    EmergencyAlert invalid(String source, String id) => EmergencyAlert(
+      id: id, source: Uri.parse(source), originalText: 'Synthetic',
+      publishedAt: now, retrievedAt: now);
+    expect(latestEmergencyAlerts([
+      invalid('/relative', 'a'),
+      invalid('file:///tmp/test', 'b'),
+      invalid('http://example.invalid/a', 'c'),
+      invalid('https://user@example.invalid/a', 'd'),
+      invalid('https://example.invalid/a', ' '),
+      alert(),
+    ]), hasLength(1));
+  });
+
   test('different source origins keep independent records', () {
     expect(latestEmergencyAlerts([alert(), alert(host: 'other.invalid')]),
         hasLength(2));
