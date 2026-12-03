@@ -23,6 +23,9 @@ class TrailEngine {
   List<Json> get cars => (data['cars'] as List).cast<Json>();
   List<Json> get orders => (data['orders'] as List).cast<Json>();
   List<Json> get users => (data['users'] as List).cast<Json>();
+  List<Json> get permits => (data['permits'] ??= <Json>[]) is List
+      ? (data['permits'] as List).cast<Json>()
+      : throw const TrailError('invalidInput');
   Json get settings => data['settings'];
   Json get sessions => data['sessions'];
 
@@ -206,6 +209,66 @@ class TrailEngine {
               ? []
               : cars.where((c) => c['owner'] == user['id']).toList(),
         };
+      case 'permitList':
+        _require(user != null, 'signInRequired');
+        return {
+          'permits': permits.where((p) => admin || p['user'] == user?['id']).toList(),
+        };
+      case 'permitCreate':
+        _require(user != null, 'signInRequired');
+        final zones = input['zones'];
+        final count = input['travelers'];
+        final urgent = input['urgent'];
+        final start = input['start'] as String;
+        final end = input['end'] as String;
+        final first = parseDay(start);
+        final last = parseDay(end);
+        final today = parseDay(dateKey(now().toUtc().add(const Duration(hours: 6))));
+        _require(zones is List && zones.isNotEmpty && zones.length <= 5 &&
+            zones.every((z) => ['naryn', 'issykKul', 'osh', 'batken', 'chuy'].contains(z)) &&
+            zones.toSet().length == zones.length &&
+            count is int && count >= 1 && count <= 100 && urgent is bool);
+        _require(!first.isBefore(today) && !last.isBefore(first) &&
+            last.difference(today).inDays <= 730, 'invalidDates');
+        _require(permits.where((p) => p['user'] == user?['id'] &&
+            ['pending', 'review', 'submitted'].contains(p['status'])).length < 10);
+        final permit = <String, dynamic>{
+          'id': _token(16),
+          'user': user!['id'],
+          'email': user['email'],
+          'zones': zones,
+          'travelers': count,
+          'urgent': urgent,
+          'start': start,
+          'end': end,
+          'status': 'pending',
+          'created': now().toUtc().toIso8601String(),
+          'estimate': zones.length == 1 && count < 5
+              ? count * (urgent ? 5000 : 2500)
+              : null,
+        };
+        permits.add(permit);
+        return {'permit': permit};
+      case 'permitStatus':
+        _require(user != null, 'signInRequired');
+        final permit = permits.firstWhere(
+          (p) => p['id'] == input['id'] && (admin || p['user'] == user?['id']),
+          orElse: () => throw const TrailError('notFound'),
+        );
+        final next = input['status'];
+        final current = permit['status'];
+        _require(
+          (next == 'cancelled' && ['pending', 'review'].contains(current)) ||
+          (admin && (
+            (current == 'pending' && next == 'review') ||
+            (current == 'review' && next == 'submitted') ||
+            (current == 'submitted' && ['issued', 'rejected'].contains(next)) ||
+            (current == 'issued' && next == 'expired')
+          )),
+        );
+        permit['status'] = next;
+        permit['updated'] = now().toUtc().toIso8601String();
+        return {'permit': permit};
       case 'availability':
         final car = _car(input['car']);
         _require(
