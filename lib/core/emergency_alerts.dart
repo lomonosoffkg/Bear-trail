@@ -58,6 +58,11 @@ AlertFeedStatus alertFeedStatus({
 List<EmergencyAlert> latestEmergencyAlerts(Iterable<EmergencyAlert> records) {
   final latest = <String, EmergencyAlert>{};
   for (final record in records) {
+    // Reject malformed/non-web sources before reading Uri.origin.
+    if (record.source.scheme != 'https' || record.source.host.isEmpty ||
+        record.source.userInfo.isNotEmpty || record.id.trim().isEmpty) {
+      continue;
+    }
     final key = '${record.source.origin}|${record.id}';
     final old = latest[key];
     if (old == null || record.revision > old.revision ||
