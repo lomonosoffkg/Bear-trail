@@ -104,6 +104,15 @@ class _HomeState extends State<Home> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: store.language == 'en' ? 'Border permits' : 'Пограничные пропуска',
+            icon: const Icon(Icons.shield_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => BorderPermitView(language: store.language),
+              ),
+            ),
+          ),
           TextButton(
             onPressed: () => store.preferences(
               currency: store.currency == 'KGS' ? 'USD' : 'KGS',
@@ -192,6 +201,106 @@ class _HomeState extends State<Home> {
               icon: const Icon(Icons.tune),
               label: t('admin'),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class BorderPermitView extends StatelessWidget {
+  const BorderPermitView({super.key, required this.language});
+
+  final String language;
+
+  String tr(String ru, String en, String ky) =>
+      language == 'en' ? en : (language == 'ky' ? ky : ru);
+
+  @override
+  Widget build(BuildContext context) {
+    final sections = <(String, String)>[
+      (
+        tr('Нарынская область', 'Naryn region', 'Нарын облусу'),
+        'Kel-Suu · Ak-Sai · Chatyr-Kul · Torugart',
+      ),
+      (
+        tr('Иссык-Кульская область', 'Issyk-Kul region', 'Ысык-Көл облусу'),
+        'Inylchek · Sary-Jaz · Khan Tengri · Karkyra',
+      ),
+      (tr('Ошская область', 'Osh region', 'Ош облусу'), 'Achik-Tash · Lenin Peak'),
+      (tr('Баткенская область', 'Batken region', 'Баткен облусу'), ''),
+      (tr('Чуйская область', 'Chuy region', 'Чүй облусу'), 'Chon-Kemin'),
+    ];
+    return Scaffold(
+      appBar: AppBar(title: const Text('BearTrail Border Permit')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(
+            tr(
+              'Помощь с пограничными пропусками',
+              'Border permit assistance',
+              'Чек ара уруксатын алууга жардам',
+            ),
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 12),
+          Text(tr(
+            'Услуга готовится к запуску. BearTrail не выдаёт разрешения. '
+                'Необходимость пропуска уточняется для каждого маршрута.',
+            'Service planned. BearTrail does not issue permits. '
+                'Requirements must be checked for each itinerary.',
+            'Кызмат даярдалууда. BearTrail уруксат бербейт. '
+                'Ар бир маршрут боюнча талаптарды тактоо керек.',
+          )),
+          for (final (name, places) in sections)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.shield_outlined),
+                title: Text(name),
+                subtitle: places.isEmpty ? null : Text(places),
+              ),
+            ),
+          const SizedBox(height: 16),
+          Text(tr('Предварительные тарифы', 'Proposed fees', 'Болжолдуу баалар')),
+          Text(tr(
+            'Консультация — бесплатно\nСтандарт — 2500 сом\n'
+                'Срочно — 5000 сом\nГруппы от 5 человек — от 2000 сом/чел.\n'
+                'Несколько зон — индивидуально\nДоставка — 500 сом',
+            'Consultation — free\nStandard — KGS 2500\n'
+                'Urgent — KGS 5000\nGroups of 5+ — from KGS 2000/person\n'
+                'Multiple zones — on request\nDelivery — KGS 500',
+            'Кеңеш — акысыз\nСтандарт — 2500 сом\n'
+                'Шашылыш — 5000 сом\n5+ адам — 2000 сомдон\n'
+                'Бир нече аймак — келишим боюнча\nЖеткирүү — 500 сом',
+          )),
+          Text(tr(
+            'Это проект тарифов сопровождения, не государственные пошлины. '
+                'Оплата и приём заявок пока недоступны.',
+            'Proposed assistance fees, not government charges. '
+                'Applications and payments are not yet available.',
+            'Бул мамлекеттик төлөм эмес. Арыз жана төлөм кабыл алуу азырынча жок.',
+          )),
+          const SizedBox(height: 16),
+          Text(tr(
+            'Подготовьте паспорт, даты и маршрут. Не отправляйте паспорт '
+                'до запуска защищённой системы подачи.',
+            'Prepare your passport, dates and itinerary. Do not send passport '
+                'copies until secure submission is available.',
+            'Паспорт, күндөр жана маршрут даярдаңыз. Коопсуз система '
+                'ишке кирмейинче паспорт көчүрмөсүн жөнөтпөңүз.',
+          )),
+          const SizedBox(height: 16),
+          Text(tr('Источники для уточнения', 'Sources to check', 'Тактоо булактары')),
+          const SelectableText('https://elicense.gov.kg/'),
+          const SelectableText('https://digitalborder.gps.gov.kg/'),
+          Text(tr(
+            'Скопируйте адрес в браузер. Уточните актуальные требования, '
+                'сроки и пошлины до поездки.',
+            'Copy the address into your browser. Confirm current requirements, '
+                'processing times and fees before travel.',
+            'Даректи браузерге көчүрүңүз. Сапарга чейин талаптарды, '
+                'мөөнөттөрдү жана төлөмдөрдү тактаңыз.',
+          )),
         ],
       ),
     );
