@@ -1,0 +1,23 @@
+name: Website checks
+on:
+  push:
+    paths:
+      - 'website/**'
+      - '.github/workflows/website-checks.yml'
+  pull_request:
+    paths:
+      - 'website/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check website/server.mjs
+      - run: node --test website/smoke.test.mjs
