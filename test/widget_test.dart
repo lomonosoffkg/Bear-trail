@@ -43,13 +43,14 @@ void main() {
       expect(find.text('BEAR TRAIL'), findsOneWidget);
       expect(find.text('Горы ближе.'), findsOneWidget);
       const expeditionOrange = Color(0xFFFF681F);
-      final fleetButton = find.widgetWithText(FilledButton, 'Выбрать автомобиль');
+      final fleetButton = find.ancestor(
+        of: find.text('Выбрать автомобиль'),
+        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+      );
       final theme = Theme.of(tester.element(fleetButton));
       expect(theme.colorScheme.primary, expeditionOrange);
       expect(
-        theme.navigationBarTheme.iconTheme
-            ?.resolve({WidgetState.selected})
-            ?.color,
+        IconTheme.of(tester.element(find.byIcon(Icons.explore))).color,
         expeditionOrange,
       );
       await tester.tap(find.text('Выбрать автомобиль'));
