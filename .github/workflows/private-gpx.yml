@@ -5,7 +5,10 @@ on:
       - 'website/**'
       - '.github/workflows/private-gpx.yml'
   push:
-    branches: [fix/leaflet-local-private-gpx]
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/private-gpx.yml'
   workflow_dispatch:
 permissions:
   contents: read
