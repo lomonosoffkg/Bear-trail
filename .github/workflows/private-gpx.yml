@@ -12,7 +12,11 @@ permissions:
 jobs:
   private-gpx:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,20 +30,24 @@ jobs:
           done
           cmp website/vendor/leaflet/LICENSE node_modules/leaflet/LICENSE
       - name: Browser privacy regression
+        env:
+          BT_TEST_BROWSER: ${{ matrix.browser }}
         run: |
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps "$BT_TEST_BROWSER"
           PORT=8765 GOOGLE_WEATHER_API_KEY='' node website/server.mjs &
           trap 'kill $! 2>/dev/null || true' EXIT
           node --input-type=module <<'JS'
-          import {chromium} from '@playwright/test';
+          import {chromium,webkit} from '@playwright/test';
           import assert from 'node:assert/strict';
-          const browser=await chromium.launch();
+          const browserName=process.env.BT_TEST_BROWSER;
+          assert.ok(['chromium','webkit'].includes(browserName));
+          const browser=await ({chromium,webkit})[browserName].launch();
           const origin='http://127.0.0.1:8765';
           const privateAssetPaths=new Set(['marker-icon.png','marker-icon-2x.png','marker-shadow.png','layers.png','layers-2x.png'].map(name=>'/vendor/leaflet/images/'+name));
           const fixture=Buffer.from('<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="42.1" lon="75.1"/><trkpt lat="42.2" lon="75.3"/></trkseg></trk></gpx>');
           try {
             for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
-              const page=await browser.newPage({viewport});
+              const page=await browser.newPage({viewport,serviceWorkers:'block'});
               const outside=[],errors=[];
               const privateRequests=[];
               let privatePhase=false;
@@ -117,7 +125,33 @@ jobs:
               assert.deepEqual(outside,[],'New private bounds must not trigger external requests');
               assert.deepEqual(privateRequests,[],'Delayed file read must not send data');
               assert.deepEqual(errors,[]);
+              console.log(`${browserName} ${viewport.width}x${viewport.height}: private GPX regression PASS`);
               await page.close();
             }
           } finally {await browser.close()}
           JS
+
+  docker-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify local image (no publishing)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t beartrail-local-ci:smoke website
+          cid=$(docker run -d -p 127.0.0.1:8765:8080 -e GOOGLE_WEATHER_API_KEY= beartrail-local-ci:smoke)
+          trap 'docker logs "$cid"; docker rm -f "$cid" >/dev/null' EXIT
+          base=http://127.0.0.1:8765
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 "$base/" -o /tmp/beartrail-ci-index.html
+          grep -F 'vendor/leaflet/leaflet.js' /tmp/beartrail-ci-index.html
+          for f in leaflet.js leaflet.css LICENSE images/layers.png images/layers-2x.png images/marker-icon.png images/marker-icon-2x.png images/marker-shadow.png; do
+            curl --fail --silent --show-error "$base/vendor/leaflet/$f" -o /tmp/beartrail-ci-asset
+            cmp /tmp/beartrail-ci-asset "website/vendor/leaflet/$f"
+            echo "Container asset verified: $f"
+          done
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -d '{}' "$base/api/weather")" = 503
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/server.mjs")" = 404
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --path-as-is "$base/vendor/leaflet/../../server.mjs")" = 404
+          echo 'Docker HTTP smoke PASS'
