@@ -148,12 +148,42 @@ jobs:
           done
           echo "::error::Catalog readiness not confirmed within 60 seconds"
           exit 1
+      - name: Require rendered fleet frame
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          bt_data=$(xcrun simctl get_app_container "$BT_IOS_UDID" "$BT_IOS_BUNDLE" data)
+          evidence="$bt_data/tmp/beartrail-ci-fleet-frame.txt"
+          for i in {1..90}; do
+            if [ -f "$evidence" ]; then
+              status=$(cat "$evidence")
+              printf '%s\n' "$status" > "$RUNNER_TEMP/ios-smoke/fleet-frame.txt"
+              if [ "$status" = 'fleet-frame:4' ]; then
+                # Allow the rasterized frame to reach the simulator display.
+                sleep 3
+                kill -0 "$BT_IOS_PID"
+                xcrun simctl io "$BT_IOS_UDID" screenshot "$RUNNER_TEMP/ios-smoke/simulator.png"
+                test -s "$RUNNER_TEMP/ios-smoke/simulator.png"
+                echo "Fleet frame rendered: 4 visible vehicles"
+                exit 0
+              fi
+              echo "::error::Unexpected fleet frame: $status"
+              exit 1
+            fi
+            kill -0 "$BT_IOS_PID" 2>/dev/null || { echo "::error::Runner exited before rendering fleet"; exit 1; }
+            sleep 1
+          done
+          echo "::error::Fleet frame not confirmed within 90 seconds"
+          exit 1
       - name: Capture simulator diagnostics
         if: always() && env.BT_IOS_UDID != ''
         timeout-minutes: 2
         shell: bash
         run: |
-          xcrun simctl io "$BT_IOS_UDID" screenshot "$RUNNER_TEMP/ios-smoke/simulator.png" || true
+          if [ ! -s "$RUNNER_TEMP/ios-smoke/simulator.png" ]; then
+            xcrun simctl io "$BT_IOS_UDID" screenshot "$RUNNER_TEMP/ios-smoke/simulator.png" || true
+          fi
           xcrun simctl spawn "$BT_IOS_UDID" log show --style compact --last 3m --predicate 'process == "Runner"' > "$RUNNER_TEMP/ios-smoke/runner.log" 2>&1 || true
       - name: Upload simulator evidence
         if: always()

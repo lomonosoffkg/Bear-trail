@@ -4,6 +4,9 @@ import 'package:bear_trail/core/engine.dart';
 import 'package:bear_trail/core/gateway.dart';
 import 'package:bear_trail/core/store.dart';
 import 'package:bear_trail/main.dart';
+import 'package:bear_trail/features/fleet.dart';
+import 'package:bear_trail/features/profile.dart';
+import 'package:bear_trail/features/routes.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,4 +65,51 @@ void main() {
       expect(find.text('Брондоолор'), findsOneWidget);
     },
   );
+  testWidgets('route opens a vehicle and returns to bookings', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final gateway = TestGateway();
+    final store = TrailStore(gateway: gateway, prefs: TestPreferences())
+      ..state = await gateway.call('snapshot');
+    store.state!['routes'] = [
+      {
+        'id': 'synthetic-ui-route',
+        'active': true,
+        'fields': {
+          for (final field in [
+            'name', 'duration', 'path', 'season', 'gear', 'plan', 'stops',
+          ])
+            field: {'ru': field == 'name' ? 'Тестовый маршрут' : field},
+        },
+        'photo': '',
+        'map': '',
+        'video': '',
+        'gpx': '',
+      },
+    ];
+    await tester.pumpWidget(BearTrail(store: store));
+    await tester.tap(find.text('Маршруты'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RoutesView), findsOneWidget);
+    expect(find.text('Тестовый маршрут'), findsOneWidget);
+    final choose = find.text('Выбрать внедорожник');
+    await tester.ensureVisible(choose);
+    await tester.tap(choose);
+    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialogOption), findsNWidgets(4));
+    await tester.tap(find.byType(SimpleDialogOption).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(VehicleView), findsOneWidget);
+    expect(find.text('Выбрать даты'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(RoutesView), findsOneWidget);
+    await tester.tap(find.text('Бронирования'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OrdersView), findsOneWidget);
+    expect(store.orders, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 }

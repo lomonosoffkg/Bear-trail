@@ -17,6 +17,7 @@ class FleetView extends StatefulWidget {
 class _FleetViewState extends State<FleetView> {
   final _fleet = GlobalKey();
   int filter = 0;
+  bool _ciFrameReported = false;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +34,16 @@ class _FleetViewState extends State<FleetView> {
                   (filter == 1) == (car['owner'] == null)),
         )
         .toList();
+    if (const bool.fromEnvironment('BEAR_CI_SMOKE') &&
+        !_ciFrameReported &&
+        store.demo &&
+        !store.busy) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || store.busy || _ciFrameReported) return;
+        _ciFrameReported = true;
+        store.recordFleetFrame(cars.length);
+      });
+    }
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
       children: [

@@ -83,16 +83,29 @@ class TrailStore extends ChangeNotifier {
 
   // Debug CI evidence contains only a stage, exception type/code and car count.
   // Never records tokens, request data, credentials or customer information.
-  static void _startupEvidence(String status) {
+  static void _startupEvidence(
+    String status, {
+    String filename = 'beartrail-ci-startup.txt',
+  }) {
     if (!kDebugMode || !const bool.fromEnvironment('BEAR_CI_SMOKE')) return;
     try {
       final file = File(
-        '${Directory.systemTemp.path}/beartrail-ci-startup.txt',
+        '${Directory.systemTemp.path}/$filename',
       );
       file.writeAsStringSync(status, flush: true);
     } on FileSystemException {
       debugPrint('BearTrail CI startup evidence unavailable');
     }
+  }
+
+  // This is separate from catalog initialization: the fleet must actually
+  // finish a Flutter frame before simulator CI captures its screenshot.
+  void recordFleetFrame(int visibleCars) {
+    if (!demo || busy || state == null) return;
+    _startupEvidence(
+      'fleet-frame:$visibleCars',
+      filename: 'beartrail-ci-fleet-frame.txt',
+    );
   }
 
   Future<bool> initialize() => _run(() async {
