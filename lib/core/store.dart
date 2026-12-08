@@ -1,4 +1,8 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -78,12 +82,84 @@ class TrailStore extends ChangeNotifier {
 
   Future<bool> refresh() => _run(_refresh);
 
+  // Debug CI evidence contains only a stage, exception type/code and car count.
+  // Never records tokens, request data, credentials or customer information.
+  static void _startupEvidence(String status) {
+    if (!kDebugMode || !const bool.fromEnvironment('BEAR_CI_SMOKE')) return;
+    try {
+      final file = File(
+        '${Directory.systemTemp.path}/beartrail-ci-startup.txt',
+      );
+      file.writeAsStringSync(status, flush: true);
+    } on FileSystemException {
+      debugPrint('BearTrail CI startup evidence unavailable');
+    }
+  }
+
   Future<bool> initialize() => _run(() async {
-    final saved = await prefs.getString('language');
-    if (languages.contains(saved)) language = saved!;
-    currency = await prefs.getString('currency') == 'USD' ? 'USD' : 'KGS';
-    _token = await storage.read(key: _sessionKey);
+    var stage = 'preferences';
+    _startupEvidence(stage);
+    try {
+      final saved = await prefs.getString('language');
+      if (languages.contains(saved)) language = saved!;
+      currency = await prefs.getString('currency') == 'USD' ? 'USD' : 'KGS';
+      stage = 'secure-storage';
+      _startupEvidence(stage);
+      _token = await storage.read(key: _sessionKey);
+      stage = 'snapshot';
+      _startupEvidence(stage);
+      await _refresh();
+      _startupEvidence('catalog-ready:${cars.length}');
+    } on PlatformException catch (e) {
+      final code = RegExp(r'^[A-Za-z0-9_. -]{1,64}
+
+  Future<void> preferences({String? language, String? currency}) async {
+    if (language != null) {
+      this.language = language;
+      await prefs.setString('language', language);
+    }
+    if (currency != null) {
+      this.currency = currency;
+      await prefs.setString('currency', currency);
+    }
+    notifyListeners();
+  }
+
+  Future<bool> authenticate(
+    String email,
+    String password, {
+    bool register = false,
+  }) => _run(() async {
+    final input = {'email': email, 'password': password};
+    if (register) await gateway.call('register', input);
+    _token = (await gateway.call('login', input))['token'];
+    await storage.write(key: _sessionKey, value: _token);
     await _refresh();
+  });
+
+  Future<bool> logout() => _run(() async {
+    await gateway.call('logout', {}, _token);
+    _token = null;
+    state = null;
+    await storage.delete(key: _sessionKey);
+    await _refresh();
+  });
+
+  Future<bool> mutate(String action, Json input) => _run(() async {
+    await gateway.call(action, input, _token);
+    await _refresh();
+  });
+}
+).hasMatch(e.code)
+          ? e.code
+          : 'redacted';
+      final detail = e.details is int ? ':${e.details}' : '';
+      _startupEvidence('failed:$stage:PlatformException:$code$detail');
+      rethrow;
+    } catch (e) {
+      _startupEvidence('failed:$stage:${e.runtimeType}');
+      rethrow;
+    }
   });
 
   Future<void> preferences({String? language, String? currency}) async {
