@@ -1,0 +1,78 @@
+name: Private GPX browser checks
+on:
+  pull_request:
+    paths:
+      - 'website/**'
+      - '.github/workflows/private-gpx.yml'
+  push:
+    branches: [fix/leaflet-local-private-gpx]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-gpx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify vendored assets against official npm release
+        run: |
+          npm install --no-audit --no-fund leaflet@1.9.4 @playwright/test@1.51.1
+          for f in leaflet.js leaflet.css images/layers.png images/layers-2x.png images/marker-icon.png images/marker-icon-2x.png images/marker-shadow.png; do
+            cmp "website/vendor/leaflet/$f" "node_modules/leaflet/dist/$f"
+          done
+          cmp website/vendor/leaflet/LICENSE node_modules/leaflet/LICENSE
+      - name: Browser privacy regression
+        run: |
+          npx playwright install --with-deps chromium
+          python -m http.server 8765 --bind 127.0.0.1 --directory website &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          node --input-type=module <<'JS'
+          import {chromium} from '@playwright/test';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch();
+          const origin='http://127.0.0.1:8765';
+          const fixture=Buffer.from('<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="42.1" lon="75.1"/><trkpt lat="42.2" lon="75.3"/></trkseg></trk></gpx>');
+          try {
+            for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
+              const page=await browser.newPage({viewport});
+              const outside=[],errors=[];
+              page.on('pageerror',e=>errors.push(e.message));
+              await page.route('**/*',r=>{
+                if(r.request().url().startsWith(origin+'/'))return r.continue();
+                outside.push(r.request().url());return r.abort();
+              });
+              await page.goto(origin+'/',{waitUntil:'networkidle'});
+              assert.equal(await page.evaluate(()=>window.L?.version),'1.9.4');
+              assert.ok(!outside.some(u=>/unpkg|tile\.openstreetmap|opentopomap/i.test(u)),outside.join('\n'));
+              outside.length=0;
+              await page.locator('#gpxFile').setInputFiles({name:'synthetic.gpx',mimeType:'application/gpx+xml',buffer:fixture});
+              await page.waitForFunction(()=>document.querySelector('#gpsStatus').textContent.includes('Загружено точек: 2'));
+              await page.waitForFunction(()=>[...document.querySelectorAll('#gpsMap img.leaflet-marker-icon')].length===2 && [...document.querySelectorAll('#gpsMap img.leaflet-marker-icon')].every(i=>i.complete&&i.naturalWidth>0));
+              assert.equal(await page.locator('#gpsMap .leaflet-tile').count(),0);
+              assert.equal(await page.locator('#weatherResults a').count(),0);
+              assert.ok(await page.locator('#weatherLoad').isDisabled());
+              await page.locator('#gpsMap .leaflet-control-zoom-in').click();
+              await page.waitForTimeout(800);
+              assert.deepEqual(outside,[]);
+              assert.deepEqual(errors,[]);
+              // Opt-in to online, then import again: private mode must return.
+              page.on('dialog',d=>d.accept());
+              await page.locator('#mapPrivacyToggle').click();
+              await page.waitForFunction(()=>document.querySelector('#mapPrivacyStatus').textContent.startsWith('Онлайн'));
+              await page.locator('#gpxFile').setInputFiles([]);
+              await page.locator('#gpxFile').setInputFiles({name:'synthetic2.gpx',mimeType:'application/gpx+xml',buffer:fixture});
+              await page.waitForFunction(()=>document.querySelector('#mapPrivacyStatus').textContent.startsWith('Приватный'));
+              await page.waitForFunction(()=>document.querySelector('#gpsStatus').textContent.includes('Загружено точек: 2'));
+              outside.length=0;
+              await page.locator('#gpsMap .leaflet-control-zoom-out').click();
+              await page.waitForTimeout(800);
+              assert.deepEqual(outside,[]);
+              assert.deepEqual(errors,[]);
+              await page.close();
+            }
+          } finally {await browser.close()}
+          JS
