@@ -39,6 +39,7 @@ jobs:
           node --input-type=module <<'JS'
           import {chromium,webkit} from '@playwright/test';
           import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
           const browserName=process.env.BT_TEST_BROWSER;
           assert.ok(['chromium','webkit'].includes(browserName));
           const browser=await ({chromium,webkit})[browserName].launch();
@@ -65,7 +66,8 @@ jobs:
               });
               await page.goto(origin+'/',{waitUntil:'networkidle'});
               assert.equal(await page.evaluate(()=>window.L?.version),'1.9.4');
-              assert.ok(!outside.some(u=>/unpkg|tile\.openstreetmap|opentopomap/i.test(u)),outside.join('\n'));
+              assert.deepEqual(outside,[],'Default private page must not contact third parties');
+              await page.waitForFunction(()=>[...document.querySelectorAll('#fleet img')].every(img=>img.complete&&img.naturalWidth>0));
               outside.length=0;
               privatePhase=true;
               await page.locator('#gpxFile').setInputFiles({name:'synthetic.gpx',mimeType:'application/gpx+xml',buffer:fixture});
@@ -125,6 +127,21 @@ jobs:
               assert.deepEqual(outside,[],'New private bounds must not trigger external requests');
               assert.deepEqual(privateRequests,[],'Delayed file read must not send data');
               assert.deepEqual(errors,[]);
+              // Same size/segment count as the private file, but wholly artificial geometry.
+              const syntheticSegments=Array.from({length:2},(_,segment)=>Array.from({length:15022},(_,i)=>[Number((12+segment+i/100000).toFixed(6)),Number((25+segment+i/200000).toFixed(6)),100+i%100]));
+              const syntheticXml='<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk>'+syntheticSegments.map(seg=>'<trkseg>'+seg.map(([lat,lon,ele])=>'<trkpt lat="'+lat+'" lon="'+lon+'"><ele>'+ele+'</ele></trkpt>').join('')+'</trkseg>').join('')+'</trk></gpx>';
+              await page.locator('#gpxFile').setInputFiles({name:'synthetic-large.gpx',mimeType:'application/gpx+xml',buffer:Buffer.from(syntheticXml)});
+              await page.waitForFunction(()=>document.querySelector('#gpsStatus').textContent==='Загружено точек: 30044');
+              assert.equal(await page.locator('#gpsMap .leaflet-tile').count(),0);
+              const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#kmlExport').click()]);
+              const exported=await readFile(await download.path(),'utf8');
+              const coordinates=[...exported.matchAll(/<coordinates>([\s\S]*?)<\/coordinates>/g)].map(match=>match[1].trim().split(/\s+/));
+              assert.deepEqual(coordinates,syntheticSegments.map(seg=>seg.map(([lat,lon,ele])=>`${lon},${lat},${ele}`)));
+              await page.waitForTimeout(800);
+              assert.deepEqual(outside,[],'Large private GPX import and export must remain local');
+              assert.deepEqual(privateRequests,[],'No network data transfer during large import/export');
+              assert.deepEqual(errors,[]);
+              console.log(`${browserName} ${viewport.width}x${viewport.height}: 30044 synthetic points, 2 segments and KML export PASS`);
               console.log(`${browserName} ${viewport.width}x${viewport.height}: private GPX regression PASS`);
               await page.close();
             }
@@ -165,6 +182,11 @@ jobs:
             curl --fail --silent --show-error "$base/vendor/leaflet/$f" -o /tmp/beartrail-ci-asset
             cmp /tmp/beartrail-ci-asset "website/vendor/leaflet/$f"
             echo "Container asset verified: $f"
+          done
+          for f in trd.jpg rubicon.jpg; do
+            curl --fail --silent --show-error "$base/assets/fleet/$f" -o /tmp/beartrail-ci-asset
+            cmp /tmp/beartrail-ci-asset "website/assets/fleet/$f"
+            echo "Container fleet asset verified: $f"
           done
           test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -d '{}' "$base/api/weather")" = 503
           test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/server.mjs")" = 404

@@ -7,6 +7,7 @@ const leafletAssets=new Map([
  ['LICENSE','text/plain; charset=utf-8'],
  ...['layers.png','layers-2x.png','marker-icon.png','marker-icon-2x.png','marker-shadow.png'].map(file=>['images/'+file,'image/png'])
 ].map(([file,type])=>['/vendor/leaflet/'+file,{url:new URL('./vendor/leaflet/'+file,import.meta.url),type}]));
+for(const file of ['trd.jpg','rubicon.jpg'])leafletAssets.set('/assets/fleet/'+file,{url:new URL('./assets/fleet/'+file,import.meta.url),type:'image/jpeg'});
 const limit=Number(process.env.WEATHER_MAX_CALLS_PER_HOUR||60);
 let calls=0, hour=0;
 const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data))};

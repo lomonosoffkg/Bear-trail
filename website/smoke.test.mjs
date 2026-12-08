@@ -18,6 +18,13 @@ test('server serves website and local Leaflet safely, and disables weather witho
   assert.equal(asset.headers.get('content-type'),type,file);
   assert.deepEqual(Buffer.from(await asset.arrayBuffer()),await readFile(new URL('./vendor/leaflet/'+file,import.meta.url)),file);
  }
+ for(const file of ['trd.jpg','rubicon.jpg']){
+  const asset=await fetch(base+'/assets/fleet/'+file);
+  assert.equal(asset.status,200,file);
+  assert.equal(asset.headers.get('content-type'),'image/jpeg',file);
+  assert.deepEqual(Buffer.from(await asset.arrayBuffer()),await readFile(new URL('./assets/fleet/'+file,import.meta.url)),file);
+ }
+ assert.equal((await fetch(base+'/assets/fleet/unknown.jpg')).status,404);
  // Use raw request paths so URL normalization cannot hide traversal attempts.
  for(const path of ['/server.mjs','/vendor/leaflet/../../server.mjs','/vendor/leaflet/%2e%2e/%2e%2e/server.mjs','/vendor/leaflet/leaflet.js?file=../../server.mjs']){
   const status=await new Promise((resolve,reject)=>{const request=httpRequest(base,{path},res=>{res.resume();res.on('end',()=>resolve(res.statusCode))});request.on('error',reject);request.end()});
