@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   private-gpx:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -28,19 +28,29 @@ jobs:
       - name: Browser privacy regression
         run: |
           npx playwright install --with-deps chromium
-          python -m http.server 8765 --bind 127.0.0.1 --directory website &
+          PORT=8765 GOOGLE_WEATHER_API_KEY='' node website/server.mjs &
           trap 'kill $! 2>/dev/null || true' EXIT
           node --input-type=module <<'JS'
           import {chromium} from '@playwright/test';
           import assert from 'node:assert/strict';
           const browser=await chromium.launch();
           const origin='http://127.0.0.1:8765';
+          const privateAssetPaths=new Set(['marker-icon.png','marker-icon-2x.png','marker-shadow.png','layers.png','layers-2x.png'].map(name=>'/vendor/leaflet/images/'+name));
           const fixture=Buffer.from('<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="42.1" lon="75.1"/><trkpt lat="42.2" lon="75.3"/></trkseg></trk></gpx>');
           try {
             for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
               const page=await browser.newPage({viewport});
               const outside=[],errors=[];
+              const privateRequests=[];
+              let privatePhase=false;
               page.on('pageerror',e=>errors.push(e.message));
+              page.on('request',request=>{
+                if(!privatePhase)return;
+                const url=new URL(request.url());
+                const localImage=url.origin===origin && url.search==='' && privateAssetPaths.has(url.pathname) && request.method()==='GET' && request.resourceType()==='image' && request.postDataBuffer()===null;
+                if(!localImage)privateRequests.push({method:request.method(),url:request.url(),type:request.resourceType()});
+              });
+              page.on('websocket',socket=>{if(privatePhase)privateRequests.push({url:socket.url(),type:'websocket'})});
               await page.route('**/*',r=>{
                 if(r.request().url().startsWith(origin+'/'))return r.continue();
                 outside.push(r.request().url());return r.abort();
@@ -49,6 +59,7 @@ jobs:
               assert.equal(await page.evaluate(()=>window.L?.version),'1.9.4');
               assert.ok(!outside.some(u=>/unpkg|tile\.openstreetmap|opentopomap/i.test(u)),outside.join('\n'));
               outside.length=0;
+              privatePhase=true;
               await page.locator('#gpxFile').setInputFiles({name:'synthetic.gpx',mimeType:'application/gpx+xml',buffer:fixture});
               await page.waitForFunction(()=>document.querySelector('#gpsStatus').textContent.includes('Загружено точек: 2'));
               await page.waitForFunction(()=>[...document.querySelectorAll('#gpsMap img.leaflet-marker-icon')].length===2 && [...document.querySelectorAll('#gpsMap img.leaflet-marker-icon')].every(i=>i.complete&&i.naturalWidth>0));
@@ -58,19 +69,24 @@ jobs:
               await page.locator('#gpsMap .leaflet-control-zoom-in').click();
               await page.waitForTimeout(800);
               assert.deepEqual(outside,[]);
+              assert.deepEqual(privateRequests,[],'Private GPX must not send data to this site or external services');
               assert.deepEqual(errors,[]);
               // Opt-in to online, then import again: private mode must return.
+              privatePhase=false;
               page.on('dialog',d=>d.accept());
               await page.locator('#mapPrivacyToggle').click();
               await page.waitForFunction(()=>document.querySelector('#mapPrivacyStatus').textContent.startsWith('Онлайн'));
-              await page.locator('#gpxFile').setInputFiles([]);
+              await page.waitForLoadState('networkidle');
+              outside.length=0;
+              privateRequests.length=0;
+              privatePhase=true;
               await page.locator('#gpxFile').setInputFiles({name:'synthetic2.gpx',mimeType:'application/gpx+xml',buffer:fixture});
               await page.waitForFunction(()=>document.querySelector('#mapPrivacyStatus').textContent.startsWith('Приватный'));
               await page.waitForFunction(()=>document.querySelector('#gpsStatus').textContent.includes('Загружено точек: 2'));
-              outside.length=0;
               await page.locator('#gpsMap .leaflet-control-zoom-out').click();
               await page.waitForTimeout(800);
               assert.deepEqual(outside,[]);
+              assert.deepEqual(privateRequests,[],'Reimport and map navigation must remain local');
               assert.deepEqual(errors,[]);
               await page.close();
             }

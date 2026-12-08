@@ -1,6 +1,12 @@
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 const key=process.env.GOOGLE_WEATHER_API_KEY;
+const leafletAssets=new Map([
+ ['leaflet.js','text/javascript; charset=utf-8'],
+ ['leaflet.css','text/css; charset=utf-8'],
+ ['LICENSE','text/plain; charset=utf-8'],
+ ...['layers.png','layers-2x.png','marker-icon.png','marker-icon-2x.png','marker-shadow.png'].map(file=>['images/'+file,'image/png'])
+].map(([file,type])=>['/vendor/leaflet/'+file,{url:new URL('./vendor/leaflet/'+file,import.meta.url),type}]));
 const limit=Number(process.env.WEATHER_MAX_CALLS_PER_HOUR||60);
 let calls=0, hour=0;
 const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data))};
@@ -22,6 +28,8 @@ async function forecast(p,date){
 http.createServer(async(req,res)=>{
  try{
  if(req.method==='GET'&&(req.url==='/'||req.url==='/index.html')){const html=await readFile(new URL('./index.html',import.meta.url),'utf8');res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(html.replace('</head>','<script>window.BEARTRAIL_WEATHER_ENDPOINT="/api/weather"</script></head>'))}
+ const asset=leafletAssets.get(req.url);
+ if(req.method==='GET'&&asset){const data=await readFile(asset.url);res.writeHead(200,{'Content-Type':asset.type,'X-Content-Type-Options':'nosniff'});return res.end(data)}
  if(req.method!=='POST'||req.url!=='/api/weather')return send(res,404,{error:'not found'});
  if(!key)return send(res,503,{error:'weather not configured'});
  let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)return send(res,413,{error:'too large'})}
