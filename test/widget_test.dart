@@ -71,9 +71,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final gateway = TestGateway();
-    final store = TrailStore(gateway: gateway, prefs: TestPreferences())
-      ..state = await gateway.call('snapshot');
-    store.state!['routes'] = [
+    gateway.engine.data['routes'] = [
       {
         'id': 'synthetic-ui-route',
         'active': true,
@@ -89,6 +87,8 @@ void main() {
         'gpx': '',
       },
     ];
+    final store = TrailStore(gateway: gateway, prefs: TestPreferences())
+      ..state = await gateway.call('snapshot');
     await tester.pumpWidget(BearTrail(store: store));
     await tester.tap(find.text('Маршруты'));
     await tester.pumpAndSettle();
