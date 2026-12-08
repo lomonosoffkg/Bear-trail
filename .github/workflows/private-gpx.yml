@@ -88,6 +88,35 @@ jobs:
               assert.deepEqual(outside,[]);
               assert.deepEqual(privateRequests,[],'Reimport and map navigation must remain local');
               assert.deepEqual(errors,[]);
+              // An online opt-in while an asynchronous local file read is pending
+              // must never allow the new file's bounds to reach a tile provider.
+              privatePhase=false;
+              await page.evaluate(()=>{
+                const original=Blob.prototype.text;
+                Blob.prototype.text=async function(){
+                  if(this.name==='synthetic-race.gpx'){
+                    await new Promise(resolve=>{window.releasePrivateFileRead=resolve});
+                  }
+                  return original.call(this);
+                };
+              });
+              const raceFixture=Buffer.from('<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="43.11" lon="77.12"/><trkpt lat="43.12" lon="77.13"/><trkpt lat="43.13" lon="77.14"/></trkseg></trk></gpx>');
+              await page.locator('#gpxFile').setInputFiles({name:'synthetic-race.gpx',mimeType:'application/gpx+xml',buffer:raceFixture});
+              await page.waitForFunction(()=>typeof window.releasePrivateFileRead==='function');
+              await page.locator('#mapPrivacyToggle').click();
+              await page.waitForFunction(()=>document.querySelector('#mapPrivacyStatus').textContent.startsWith('Онлайн'));
+              await page.waitForLoadState('networkidle');
+              outside.length=0;
+              privateRequests.length=0;
+              privatePhase=true;
+              await page.evaluate(()=>window.releasePrivateFileRead());
+              await page.waitForFunction(()=>document.querySelector('#gpsStatus').textContent.includes('Загружено точек: 3'));
+              assert.ok((await page.locator('#mapPrivacyStatus').textContent()).startsWith('Приватный'));
+              assert.equal(await page.locator('#gpsMap .leaflet-tile').count(),0);
+              await page.waitForTimeout(800);
+              assert.deepEqual(outside,[],'New private bounds must not trigger external requests');
+              assert.deepEqual(privateRequests,[],'Delayed file read must not send data');
+              assert.deepEqual(errors,[]);
               await page.close();
             }
           } finally {await browser.close()}
