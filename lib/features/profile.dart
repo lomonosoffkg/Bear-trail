@@ -153,13 +153,13 @@ class ProfileView extends StatelessWidget {
               children: [
                 const CircleAvatar(
                   backgroundColor: edge,
-                  child: Icon(Icons.person_outline, color: sand),
+                  child: Icon(Icons.person_outline, color: expeditionOrange),
                 ),
                 const SizedBox(height: 12),
                 if (store.demo)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(t('demo'), style: const TextStyle(color: sand)),
+                    child: Text(t('demo'), style: const TextStyle(color: expeditionOrange)),
                   ),
                 Text(store.user?['email'] ?? t('profileHint')),
                 const SizedBox(height: 12),
@@ -303,7 +303,7 @@ class _OrderTile extends StatelessWidget {
           children: [
             Text(
               t(status),
-              style: const TextStyle(color: sand, fontWeight: FontWeight.w800),
+              style: const TextStyle(color: expeditionOrange, fontWeight: FontWeight.w800),
             ),
             Text(
               order['model'],

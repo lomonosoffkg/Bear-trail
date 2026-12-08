@@ -81,7 +81,7 @@ class _FleetViewState extends State<FleetView> {
                       DecoratedBox(
                         decoration: BoxDecoration(
                           color: ink.withValues(alpha: .85),
-                          border: Border.all(color: sand.withValues(alpha: .6)),
+                          border: Border.all(color: expeditionOrange.withValues(alpha: .6)),
                           borderRadius: BorderRadius.circular(30),
                         ),
                         child: Padding(
@@ -92,7 +92,7 @@ class _FleetViewState extends State<FleetView> {
                           child: Text(
                             t('tag'),
                             style: const TextStyle(
-                              color: sand,
+                              color: expeditionOrange,
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 1,
@@ -144,7 +144,7 @@ class _FleetViewState extends State<FleetView> {
             Text(
               cars.length.toString().padLeft(2, '0'),
               style: const TextStyle(
-                color: sand,
+                color: expeditionOrange,
                 fontFamily: 'Oswald',
                 fontSize: 22,
                 fontWeight: FontWeight.w500,
@@ -236,7 +236,7 @@ class _FleetCard extends StatelessWidget {
                     child: Text(
                       car['edition'],
                       style: const TextStyle(
-                        color: sand,
+                        color: expeditionOrange,
                         fontSize: 10,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 1,
@@ -278,7 +278,7 @@ class _FleetCard extends StatelessWidget {
                     Text(
                       store.money(car['rate']),
                       style: const TextStyle(
-                        color: sand,
+                        color: expeditionOrange,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -289,7 +289,7 @@ class _FleetCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(width: 5),
-                const Icon(Icons.chevron_right, color: sand, size: 19),
+                const Icon(Icons.chevron_right, color: expeditionOrange, size: 19),
               ],
             ),
           ),
@@ -363,7 +363,7 @@ class _VehicleViewState extends State<VehicleView> {
                   Text(
                     car['edition'],
                     style: const TextStyle(
-                      color: sand,
+                      color: expeditionOrange,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.5,
                     ),
@@ -386,7 +386,7 @@ class _VehicleViewState extends State<VehicleView> {
                   Text(
                     '${s.money(car['rate'])} / ${t('day')}',
                     style: const TextStyle(
-                      color: sand,
+                      color: expeditionOrange,
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
                     ),
@@ -574,7 +574,7 @@ class _CalendarState extends State<_Calendar> {
             children: [
               Text(
                 t(start == null || end != null ? 'start' : 'end'),
-                style: const TextStyle(color: sand),
+                style: const TextStyle(color: expeditionOrange),
               ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -715,9 +715,9 @@ class _CalendarState extends State<_Calendar> {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: marked
-                  ? sand
+                  ? expeditionOrange
                   : inside
-                  ? sand.withValues(alpha: .25)
+                  ? expeditionOrange.withValues(alpha: .25)
                   : null,
               borderRadius: BorderRadius.circular(8),
             ),

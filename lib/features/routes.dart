@@ -21,10 +21,10 @@ class RoutesView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start, children: [
             if ((route['photo'] as String? ?? '').isNotEmpty)
               Image.network(route['photo'], height: 160, width: double.infinity, fit: BoxFit.cover,
-                errorBuilder: (_, error, stack) => const Icon(Icons.terrain, color: sand, size: 32))
-            else const Icon(Icons.terrain, color: sand, size: 32),
+                errorBuilder: (_, error, stack) => const Icon(Icons.terrain, color: expeditionOrange, size: 32))
+            else const Icon(Icons.terrain, color: expeditionOrange, size: 32),
             SectionTitle(route['fields']['name'][lang]),
-            Text(route['fields']['duration'][lang], style: const TextStyle(color: sand)),
+            Text(route['fields']['duration'][lang], style: const TextStyle(color: expeditionOrange)),
             const SizedBox(height: 8),
             Text(route['fields']['path'][lang]),
             const SizedBox(height: 8),

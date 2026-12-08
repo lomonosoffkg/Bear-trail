@@ -42,6 +42,16 @@ void main() {
       await tester.pumpWidget(BearTrail(store: store));
       expect(find.text('BEAR TRAIL'), findsOneWidget);
       expect(find.text('Горы ближе.'), findsOneWidget);
+      const expeditionOrange = Color(0xFFFF681F);
+      final fleetButton = find.widgetWithText(FilledButton, 'Выбрать автомобиль');
+      final theme = Theme.of(tester.element(fleetButton));
+      expect(theme.colorScheme.primary, expeditionOrange);
+      expect(
+        theme.navigationBarTheme.iconTheme
+            ?.resolve({WidgetState.selected})
+            ?.color,
+        expeditionOrange,
+      );
       await tester.tap(find.text('Выбрать автомобиль'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Toyota 4Runner').first);

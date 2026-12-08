@@ -80,7 +80,7 @@ class _HomeState extends State<Home> {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                color: sand,
+                color: expeditionOrange,
                 borderRadius: BorderRadius.circular(10),
               ),
               child: const Icon(Icons.terrain, color: ink, size: 25),
@@ -182,17 +182,17 @@ class _HomeState extends State<Home> {
         destinations: [
           NavigationDestination(
             icon: const Icon(Icons.explore_outlined),
-            selectedIcon: const Icon(Icons.explore, color: sand),
+            selectedIcon: const Icon(Icons.explore),
             label: t('fleet'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.calendar_today_outlined),
-            selectedIcon: const Icon(Icons.event_available, color: sand),
+            selectedIcon: const Icon(Icons.event_available),
             label: t('orders'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.person_outline),
-            selectedIcon: const Icon(Icons.person, color: sand),
+            selectedIcon: const Icon(Icons.person),
             label: t('profile'),
           ),
           NavigationDestination(icon: const Icon(Icons.route_outlined), label: t('routes')),
