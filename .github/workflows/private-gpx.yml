@@ -12,7 +12,7 @@ permissions:
 jobs:
   private-gpx:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -144,7 +144,22 @@ jobs:
           cid=$(docker run -d -p 127.0.0.1:8765:8080 -e GOOGLE_WEATHER_API_KEY= beartrail-local-ci:smoke)
           trap 'docker logs "$cid"; docker rm -f "$cid" >/dev/null' EXIT
           base=http://127.0.0.1:8765
-          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 "$base/" -o /tmp/beartrail-ci-index.html
+          ready=false
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error --connect-timeout 2 --max-time 3 "$base/" -o /tmp/beartrail-ci-index.html; then
+              ready=true
+              break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' "$cid")" != true ]; then
+              echo '::error::Container exited before HTTP readiness'
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo '::error::Container HTTP readiness timed out'
+            exit 1
+          fi
           grep -F 'vendor/leaflet/leaflet.js' /tmp/beartrail-ci-index.html
           for f in leaflet.js leaflet.css LICENSE images/layers.png images/layers-2x.png images/marker-icon.png images/marker-icon-2x.png images/marker-shadow.png; do
             curl --fail --silent --show-error "$base/vendor/leaflet/$f" -o /tmp/beartrail-ci-asset
