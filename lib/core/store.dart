@@ -111,46 +111,7 @@ class TrailStore extends ChangeNotifier {
       await _refresh();
       _startupEvidence('catalog-ready:${cars.length}');
     } on PlatformException catch (e) {
-      final code = RegExp(r'^[A-Za-z0-9_. -]{1,64}
-
-  Future<void> preferences({String? language, String? currency}) async {
-    if (language != null) {
-      this.language = language;
-      await prefs.setString('language', language);
-    }
-    if (currency != null) {
-      this.currency = currency;
-      await prefs.setString('currency', currency);
-    }
-    notifyListeners();
-  }
-
-  Future<bool> authenticate(
-    String email,
-    String password, {
-    bool register = false,
-  }) => _run(() async {
-    final input = {'email': email, 'password': password};
-    if (register) await gateway.call('register', input);
-    _token = (await gateway.call('login', input))['token'];
-    await storage.write(key: _sessionKey, value: _token);
-    await _refresh();
-  });
-
-  Future<bool> logout() => _run(() async {
-    await gateway.call('logout', {}, _token);
-    _token = null;
-    state = null;
-    await storage.delete(key: _sessionKey);
-    await _refresh();
-  });
-
-  Future<bool> mutate(String action, Json input) => _run(() async {
-    await gateway.call(action, input, _token);
-    await _refresh();
-  });
-}
-).hasMatch(e.code)
+      final code = RegExp(r'^[A-Za-z0-9_. -]{1,64}$').hasMatch(e.code)
           ? e.code
           : 'redacted';
       final detail = e.details is int ? ':${e.details}' : '';
