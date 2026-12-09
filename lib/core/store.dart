@@ -72,7 +72,16 @@ class TrailStore extends ChangeNotifier {
   String get _sessionKey => demo ? 'bear_demo_token' : 'bear_api_token_$apiUrl';
 
   Future<void> _refresh() async {
-    state = await gateway.call('snapshot', {}, _token);
+    final next = await gateway.call('snapshot', {}, _token);
+    final account = next['user'];
+    if (account != null && (account is! Map || account['role'] != 'client')) {
+      final hadToken = _token != null;
+      _token = null;
+      state = null;
+      if (hadToken) await storage.delete(key: _sessionKey);
+      throw const TrailError('forbidden');
+    }
+    state = next;
     if (user == null && _token != null) {
       _token = null;
       await storage.delete(key: _sessionKey);
@@ -154,9 +163,18 @@ class TrailStore extends ChangeNotifier {
   }) => _run(() async {
     final input = {'email': email, 'password': password};
     if (register) await gateway.call('register', input);
-    _token = (await gateway.call('login', input))['token'];
-    await storage.write(key: _sessionKey, value: _token);
-    await _refresh();
+    final token = (await gateway.call('login', input))['token'];
+    if (token is! String || token.isEmpty) {
+      throw const TrailError('invalidCredentials');
+    }
+    final next = await gateway.call('snapshot', {}, token);
+    final account = next['user'];
+    if (account is! Map || account['role'] != 'client') {
+      throw const TrailError('forbidden');
+    }
+    await storage.write(key: _sessionKey, value: token);
+    _token = token;
+    state = next;
   });
 
   Future<bool> logout() => _run(() async {

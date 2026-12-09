@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import 'package:bear_trail/core/engine.dart';
@@ -28,7 +30,57 @@ class TestPreferences implements SharedPreferencesAsync {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class MemoryPreferences extends TestPreferences {
+  final values = <String, String>{};
+  @override
+  Future<String?> getString(String key) async => values[key];
+  @override
+  Future<void> setString(String key, String value) async {
+    values[key] = value;
+  }
+}
+
 void main() {
+  test('legacy demo staff credentials and sessions are not client access', () async {
+    final prefs = MemoryPreferences();
+    final engine = TrailEngine(TrailEngine.seed());
+    const email = 'staff-fixture@example.invalid';
+    const password = 'Synthetic-Test-Only-2026!';
+    engine.addAccount(email, password, admin: true);
+    final token = engine.execute('login', {'email': email, 'password': password})['token'] as String;
+    prefs.values['bear_trail_demo_v1'] = jsonEncode(engine.data);
+    final gateway = DemoGateway(prefs);
+    await expectLater(gateway.call('login', {'email': email, 'password': password}), throwsA(isA<TrailError>()));
+    await expectLater(gateway.call('settings', {}, token), throwsA(isA<TrailError>()));
+    final guest = await gateway.call('snapshot', {}, token);
+    expect(guest['user'], isNull);
+    expect(guest['cars'], hasLength(4));
+    final stored = jsonDecode(prefs.values['bear_trail_demo_v1']!) as Map;
+    expect(stored['sessions'], isEmpty);
+  });
+
+  test('fresh demo seeds only customer identities', () async {
+    final prefs = MemoryPreferences();
+    final gateway = DemoGateway(prefs);
+    await gateway.call('snapshot');
+    final stored = jsonDecode(prefs.values['bear_trail_demo_v1']!) as Map;
+    expect(stored['users'], hasLength(1));
+    expect((stored['users'] as List).single['role'], 'client');
+  });
+
+  test('customer store refuses a staff login before storing its token', () async {
+    final gateway = TestGateway();
+    const email = 'staff-fixture@example.invalid';
+    const password = 'Synthetic-Test-Only-2026!';
+    gateway.engine.addAccount(email, password, admin: true);
+    final store = TrailStore(gateway: gateway, prefs: TestPreferences())
+      ..state = await gateway.call('snapshot');
+    expect(await store.authenticate(email, password), isFalse);
+    expect(store.user, isNull);
+    expect(store.error, 'forbidden');
+    store.dispose();
+  });
+
   testWidgets(
     'catalog, vehicle details, calendar and translated navigation fit a phone',
     (tester) async {
@@ -41,6 +93,7 @@ void main() {
         ..state = await gateway.call('snapshot');
       await tester.pumpWidget(BearTrail(store: store));
       expect(find.text('BEAR TRAIL'), findsOneWidget);
+      expect(find.byType(NavigationDestination), findsNWidgets(4));
       expect(find.text('Горы ближе.'), findsOneWidget);
       const expeditionOrange = Color(0xFFFF681F);
       final fleetButton = find.ancestor(

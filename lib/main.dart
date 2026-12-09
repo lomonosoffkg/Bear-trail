@@ -69,7 +69,7 @@ class _HomeState extends State<Home> {
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
-    final selected = store.admin || index < 4 ? index : 0;
+    final selected = index < 4 ? index : 0;
     final t = store.t;
     return Scaffold(
       appBar: AppBar(
@@ -164,7 +164,6 @@ class _HomeState extends State<Home> {
                 1 => OrdersView(store: store),
                 2 => ProfileView(store: store),
                 3 => RoutesView(store: store, onBooked: () => setState(() => index = 1)),
-                4 => AdminView(store: store),
                 _ => FleetView(
                   store: store,
                   onBooked: () => setState(() => index = 1),
@@ -196,11 +195,6 @@ class _HomeState extends State<Home> {
             label: t('profile'),
           ),
           NavigationDestination(icon: const Icon(Icons.route_outlined), label: t('routes')),
-          if (store.admin)
-            NavigationDestination(
-              icon: const Icon(Icons.tune),
-              label: t('admin'),
-            ),
         ],
       ),
     );

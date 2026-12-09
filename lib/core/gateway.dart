@@ -8,6 +8,16 @@ import 'engine.dart';
 
 const apiUrl = String.fromEnvironment('BEAR_API_URL');
 
+// The client must never invoke administrative commands. This is a client
+// boundary, not a replacement for authorization at the actual server.
+void _requireClientAction(String action) {
+  const allowed = {
+    'snapshot', 'availability', 'register', 'login', 'logout',
+    'book', 'status', 'saveCar', 'permitList', 'permitCreate', 'permitStatus',
+  };
+  if (!allowed.contains(action)) throw const TrailError('forbidden');
+}
+
 abstract class Gateway {
   Future<Json> call(String action, [Json input = const {}, String? token]);
 }
@@ -24,6 +34,7 @@ class DemoGateway implements Gateway {
     Json input = const {},
     String? token,
   ]) async {
+    _requireClientAction(action);
     final stored = await preferences.getString(_key);
     final (result, state) = await compute(_demo, (
       stored,
@@ -31,7 +42,7 @@ class DemoGateway implements Gateway {
       input,
       token,
     ));
-    if (stored == null || !['snapshot', 'availability'].contains(action)) {
+    if (stored != state) {
       await preferences.setString(_key, state);
     }
     return result;
@@ -43,8 +54,21 @@ class DemoGateway implements Gateway {
       stored == null ? TrailEngine.seed() : jsonDecode(stored),
     );
     if (stored == null) {
-      engine.addAccount('admin@beartrail.demo', 'TrailAdmin2026!', admin: true);
       engine.addAccount('client@beartrail.demo', 'TrailClient2026!');
+    }
+    if (action == 'login' && input['email'] is String) {
+      final email = (input['email'] as String).trim().toLowerCase();
+      if (engine.users.any((u) => u['email'] == email && u['role'] != 'client')) {
+        throw const TrailError('invalidCredentials');
+      }
+    }
+    if (token != null && action != 'logout') {
+      final account = engine.execute('snapshot', {}, token)['user'];
+      if (account != null && account['role'] != 'client') {
+        if (action != 'snapshot') throw const TrailError('forbidden');
+        engine.execute('logout', {}, token);
+        return (engine.execute('snapshot', {}), jsonEncode(engine.data));
+      }
     }
     return (engine.execute(action, input, token), jsonEncode(engine.data));
   }
@@ -68,6 +92,7 @@ class ApiGateway implements Gateway {
     Json input = const {},
     String? token,
   ]) async {
+    _requireClientAction(action);
     final request = await _client
         .postUrl(endpoint)
         .timeout(const Duration(seconds: 12));
