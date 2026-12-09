@@ -21,7 +21,7 @@ concurrency:
 jobs:
   booking:
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -32,7 +32,7 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed integration_test
       - run: flutter analyze --no-pub integration_test
       - name: Boot an available iPhone simulator
-        timeout-minutes: 8
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
@@ -61,14 +61,14 @@ jobs:
           if [ "$bt_booking_state" != 'Booted' ]; then
             xcrun simctl boot "$bt_booking_udid"
           fi
-          xcrun simctl bootstatus "$bt_booking_udid" -b
+          xcrun simctl bootstatus "$bt_booking_udid" -b 2>&1 | tee "$RUNNER_TEMP/booking-flow/boot.log"
       - name: Book, cancel and rebook using the real demo app
         timeout-minutes: 30
         shell: bash
         run: |
           set -euo pipefail
           # Flutter 3.38.9 --timeout does not control test suite loading (12m).
-          # Use the supported ignore flag; the 30-minute step and 45-minute
+          # Use the supported ignore flag; the 30-minute step and 60-minute
           # job limits still bound runtime. Keep all assertions unchanged.
           flutter test integration_test/booking_flow_test.dart \
             --device-id "$BT_BOOKING_UDID" \
