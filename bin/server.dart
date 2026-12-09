@@ -75,7 +75,7 @@ Future<void> main() async {
           : null;
       // One process, one writer. Persist before acknowledging the request.
       final engine = TrailEngine(jsonDecode(file.readAsStringSync()) as Json);
-      final result = engine.execute(action, input, token);
+      final result = engine.executeClient(action, input, token);
       if (!['snapshot', 'availability'].contains(action)) save(engine.data);
       response.write(jsonEncode(result));
     } on TrailError catch (error) {

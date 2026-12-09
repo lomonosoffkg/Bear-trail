@@ -11,11 +11,9 @@ const apiUrl = String.fromEnvironment('BEAR_API_URL');
 // The client must never invoke administrative commands. This is a client
 // boundary, not a replacement for authorization at the actual server.
 void _requireClientAction(String action) {
-  const allowed = {
-    'snapshot', 'availability', 'register', 'login', 'logout',
-    'book', 'status', 'saveCar', 'permitList', 'permitCreate', 'permitStatus',
-  };
-  if (!allowed.contains(action)) throw const TrailError('forbidden');
+  if (!TrailEngine.clientActions.contains(action)) {
+    throw const TrailError('forbidden');
+  }
 }
 
 abstract class Gateway {
@@ -70,7 +68,7 @@ class DemoGateway implements Gateway {
         return (engine.execute('snapshot', {}), jsonEncode(engine.data));
       }
     }
-    return (engine.execute(action, input, token), jsonEncode(engine.data));
+    return (engine.executeClient(action, input, token), jsonEncode(engine.data));
   }
 }
 

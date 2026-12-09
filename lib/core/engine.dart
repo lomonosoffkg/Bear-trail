@@ -173,8 +173,25 @@ class TrailEngine {
     orElse: () => throw const TrailError('notFound'),
   );
 
-  Json execute(String action, Json input, [String? token]) {
+  // Public RPC boundary. Legacy administrative engine operations are not
+  // exposed by this entry point, even with a valid legacy admin session.
+  static const clientActions = <String>{
+    'snapshot', 'availability', 'register', 'login', 'logout',
+    'book', 'status', 'saveCar', 'permitList', 'permitCreate', 'permitStatus',
+  };
+
+  Json executeClient(String action, Json input, [String? token]) =>
+      _execute(action, input, token, true);
+
+  Json execute(String action, Json input, [String? token]) =>
+      _execute(action, input, token, false);
+
+  Json _execute(String action, Json input, String? token, bool clientOnly) {
+    if (clientOnly) _require(clientActions.contains(action), 'forbidden');
     final user = _identity(token);
+    if (clientOnly && action != 'logout' && user != null) {
+      _require(user['role'] == 'client', 'forbidden');
+    }
     final admin = user?['role'] == 'admin';
     switch (action) {
       case 'snapshot':
@@ -312,7 +329,9 @@ class TrailEngine {
           account?['salt'] ?? 'AAAAAAAAAAAAAAAAAAAAAA==',
         );
         _require(
-          account != null && _equal(derived, account['hash']),
+          account != null &&
+              _equal(derived, account['hash']) &&
+              (!clientOnly || account['role'] == 'client'),
           'invalidCredentials',
         );
         final fresh = _token();
