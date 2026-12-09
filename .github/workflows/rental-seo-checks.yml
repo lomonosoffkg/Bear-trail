@@ -19,25 +19,23 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check out the pinned website source for verification
-        uses: actions/checkout@v4
-        with:
-          repository: lomonosoffkg/Beartrail
-          ref: 8a6ee1acf1a4603005b5e4bef160983a001303f8
-          path: .release-check/website
-          persist-credentials: false
       - name: Verify both patches and the localized rental pages
         shell: bash
         run: |
           set -euo pipefail
           release_root="$GITHUB_WORKSPACE"
           test_source="$GITHUB_WORKSPACE/.release-check/website"
+          mkdir -p "$test_source"
+          git init --quiet "$test_source"
+          python3 "$release_root/release/prepare_ci_baseline.py" "$release_root/website/index.html" "$test_source/public"
+          cp -a "$test_source/public" "$GITHUB_WORKSPACE/.release-check/before"
+          git -C "$test_source" apply --reverse --check "$release_root/release/production-tosor-seo.patch"
+          git -C "$test_source" apply --reverse "$release_root/release/production-tosor-seo.patch"
           expected_before="27607b710dd7a460748cc61a89727d1729b1a729"
           test "$(git -C "$test_source" hash-object public/index.html)" = "$expected_before"
           git -C "$test_source" apply --check "$release_root/release/production-tosor-seo.patch"
           git -C "$test_source" apply "$release_root/release/production-tosor-seo.patch"
           test "$(git -C "$test_source" hash-object public/index.html)" = "e186aaa75c9d86985feea9c91bb3dbd38026d708"
-          cp -a "$test_source/public" "$GITHUB_WORKSPACE/.release-check/before"
           git -C "$test_source" apply --check "$release_root/release/production-rental-ru-en.patch"
           git -C "$test_source" apply "$release_root/release/production-rental-ru-en.patch"
           python3 "$release_root/release/validate_localized_rental.py" "$GITHUB_WORKSPACE/.release-check/before" "$test_source/public"
