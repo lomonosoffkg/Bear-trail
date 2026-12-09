@@ -1,0 +1,84 @@
+name: iOS booking flow
+
+on:
+  pull_request:
+    paths:
+      - 'integration_test/**'
+      - 'lib/**'
+      - 'ios/**'
+      - 'assets/**'
+      - 'pubspec.*'
+      - '.github/workflows/ios-booking-flow.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-booking-flow-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  booking:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed integration_test
+      - run: flutter analyze --no-pub integration_test
+      - name: Boot an available iPhone simulator
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/booking-flow"
+          xcodebuild -version | tee "$RUNNER_TEMP/booking-flow/xcode.txt"
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/booking-flow/devices.json"
+          python3 - <<'PY' > "$RUNNER_TEMP/booking-flow/selected-device.txt"
+          import json, os, re
+          from pathlib import Path
+          devices = json.loads((Path(os.environ['RUNNER_TEMP']) / 'booking-flow/devices.json').read_text())['devices']
+          candidates = []
+          for runtime, entries in devices.items():
+              if '.iOS-' not in runtime:
+                  continue
+              version = tuple(map(int, re.findall(r'\d+', runtime.split('.iOS-')[1])))
+              for device in entries:
+                  if device.get('isAvailable') and device['name'].startswith('iPhone'):
+                      candidates.append((version, device['name'], device['udid'], device['state']))
+          if not candidates:
+              raise SystemExit('No available iPhone simulator runtime is installed')
+          version, name, udid, state = max(candidates)
+          print(udid + '|' + state)
+          PY
+          IFS='|' read -r bt_booking_udid bt_booking_state < "$RUNNER_TEMP/booking-flow/selected-device.txt"
+          printf 'BT_BOOKING_UDID=%s\n' "$bt_booking_udid" >> "$GITHUB_ENV"
+          if [ "$bt_booking_state" != 'Booted' ]; then
+            xcrun simctl boot "$bt_booking_udid"
+          fi
+          xcrun simctl bootstatus "$bt_booking_udid" -b
+      - name: Book, cancel and rebook using the real demo app
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter test integration_test/booking_flow_test.dart \
+            --device-id "$BT_BOOKING_UDID" \
+            --no-pub --reporter expanded --timeout 8m \
+            --dart-define=BEAR_CI_INTEGRATION=true \
+            --dart-define=BEAR_API_URL= \
+            2>&1 | tee "$RUNNER_TEMP/booking-flow/test.log"
+          printf '### iOS booking flow\n\nPassed on an iPhone simulator with the real demo data, SharedPreferences and Keychain: catalog, date selection, customer login, three-day total, booking, cancellation, released availability and rebooking of the same dates.\n\nNo customer API or private GPX was used.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload functional test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-booking-flow-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/booking-flow
+          if-no-files-found: warn
+          retention-days: 7
