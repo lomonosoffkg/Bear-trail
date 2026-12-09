@@ -67,11 +67,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # A cold native Xcode build alone took 659.5s on the Intel runner.
-          # Allow loading/install within the unchanged 30-minute step cap.
+          # Flutter 3.38.9 --timeout does not control test suite loading (12m).
+          # Use the supported ignore flag; the 30-minute step and 45-minute
+          # job limits still bound runtime. Keep all assertions unchanged.
           flutter test integration_test/booking_flow_test.dart \
             --device-id "$BT_BOOKING_UDID" \
-            --no-pub --reporter expanded --timeout 18m \
+            --no-pub --reporter expanded --ignore-timeouts \
             --dart-define=BEAR_CI_INTEGRATION=true \
             --dart-define=BEAR_API_URL= \
             2>&1 | tee "$RUNNER_TEMP/booking-flow/test.log"
