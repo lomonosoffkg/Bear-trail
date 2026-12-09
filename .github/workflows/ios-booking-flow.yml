@@ -67,9 +67,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # A cold native Xcode build alone took 659.5s on the Intel runner.
+          # Allow loading/install within the unchanged 30-minute step cap.
           flutter test integration_test/booking_flow_test.dart \
             --device-id "$BT_BOOKING_UDID" \
-            --no-pub --reporter expanded --timeout 8m \
+            --no-pub --reporter expanded --timeout 18m \
             --dart-define=BEAR_CI_INTEGRATION=true \
             --dart-define=BEAR_API_URL= \
             2>&1 | tee "$RUNNER_TEMP/booking-flow/test.log"
