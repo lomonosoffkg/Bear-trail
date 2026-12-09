@@ -13,6 +13,7 @@ import 'package:integration_test/integration_test.dart';
 // SharedPreferences and Keychain are used; no customer API is contacted.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  WidgetController.hitTestWarningShouldBeFatal = true;
 
   testWidgets('demo customer books, cancels and rebooks the same dates', (
     tester,
@@ -87,7 +88,9 @@ void main() {
       'BT_BOOKING_FLOW: UI login and booking succeeded; dates reserved',
     );
 
-    await tester.tap(find.widgetWithText(TextButton, store.t('cancel')));
+    final cancel = find.widgetWithText(TextButton, store.t('cancel'));
+    await scrollToControl(tester, cancel, find.byType(OrdersView));
+    await tester.tap(cancel);
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
@@ -154,31 +157,47 @@ Future<void> waitUntil(WidgetTester tester, bool Function() ready) async {
 
 Future<void> openFirstCar(WidgetTester tester, TrailStore store) async {
   final car = find.text('Toyota 4Runner').first;
-  await tester.scrollUntilVisible(
-    car,
-    300,
-    scrollable: find.descendant(
-      of: find.byType(FleetView),
-      matching: find.byType(Scrollable),
-    ),
-  );
+  await scrollToControl(tester, car, find.byType(FleetView));
   await tester.tap(car);
-  await waitUntil(
-    tester,
-    () => find.text(store.t('dates')).evaluate().isNotEmpty,
-  );
+  await waitUntil(tester, () => find.byType(VehicleView).evaluate().isNotEmpty);
   expect(find.byType(VehicleView), findsOneWidget);
 }
 
 Future<void> scrollToVehicleControl(WidgetTester tester, Finder control) =>
-    tester.scrollUntilVisible(
-      control,
-      300,
-      scrollable: find.descendant(
-        of: find.byType(VehicleView),
-        matching: find.byType(Scrollable),
-      ),
-    );
+    scrollToControl(tester, control, find.byType(VehicleView));
+
+// A lazily built ListView child can exist outside the screen (cache extent).
+// On the live iPhone simulator, wait for layout and require an actual hit test
+// before tapping. Do not treat a mounted but off-screen widget as visible.
+Future<void> scrollToControl(
+  WidgetTester tester,
+  Finder control,
+  Finder screen,
+) async {
+  final scrollable = find.descendant(
+    of: screen,
+    matching: find.byType(Scrollable),
+  );
+  await tester.pumpAndSettle();
+  for (var attempt = 0; attempt < 20; attempt++) {
+    if (control.hitTestable().evaluate().isNotEmpty) return;
+    if (control.evaluate().isNotEmpty) {
+      await Scrollable.ensureVisible(tester.element(control), alignment: 0.5);
+      await tester.pumpAndSettle();
+      if (control.hitTestable().evaluate().isNotEmpty) return;
+    }
+    final above =
+        control.evaluate().isNotEmpty &&
+        tester.getCenter(control).dy < tester.getCenter(scrollable).dy;
+    await tester.drag(scrollable, Offset(0, above ? 180 : -180));
+    await tester.pumpAndSettle();
+  }
+  expect(
+    control.hitTestable(),
+    findsOneWidget,
+    reason: 'Control must be on-screen and tappable: $control',
+  );
+}
 
 Future<void> chooseDates(
   WidgetTester tester,
