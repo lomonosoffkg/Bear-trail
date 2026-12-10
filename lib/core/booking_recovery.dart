@@ -1,0 +1,132 @@
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'quoted_booking.dart';
+
+/// One coordinator per verified account and API environment. The transport
+/// must be bound to that same authenticated session, never a mutable global
+/// token. No credentials or personal GPX are persisted here.
+class BookingRecoveryJournal {
+  BookingRecoveryJournal({
+    required this.client,
+    required String accountId,
+    required String environment,
+    required this.read,
+    required this.write,
+    required this.remove,
+  }) : _key = _scope(accountId, environment);
+
+  factory BookingRecoveryJournal.secure({
+    required QuotedBookingClient client,
+    required String accountId,
+    required String environment,
+    required FlutterSecureStorage storage,
+  }) => BookingRecoveryJournal(
+    client: client,
+    accountId: accountId,
+    environment: environment,
+    read: (key) => storage.read(key: key),
+    write: (key, value) => storage.write(key: key, value: value),
+    remove: (key) => storage.delete(key: key),
+  );
+
+  final QuotedBookingClient client;
+  final Future<String?> Function(String key) read;
+  final Future<void> Function(String key, String value) write;
+  final Future<void> Function(String key) remove;
+  final String _key;
+  bool _busy = false;
+  String? _observed;
+
+  static String _scope(String accountId, String environment) {
+    if (accountId.trim().isEmpty || environment.trim().isEmpty ||
+        accountId.length > 256 || environment.length > 512) {
+      throw ArgumentError('invalid_recovery_scope');
+    }
+    return 'bear_booking_recovery_v1_' +
+        base64Url.encode(utf8.encode(jsonEncode([environment, accountId])));
+  }
+
+  Future<T> _exclusive<T>(Future<T> Function() work) async {
+    if (_busy) throw StateError('recovery_busy');
+    _busy = true;
+    try {
+      return await work();
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<BookingJson> submit(
+    RentalQuote quote, {
+    required int acceptedTotalMinor,
+    required String acceptedCurrency,
+  }) => _exclusive(() async {
+    if (acceptedTotalMinor != quote.totalMinor ||
+        acceptedCurrency != quote.currency) {
+      throw StateError('quote_required');
+    }
+    // An unresolved attempt must never be replaced by a fresh request ID.
+    if (await read(_key) != null) throw StateError('recovery_required');
+    _observed = null;
+    final record = jsonEncode({
+      'version': 1,
+      'terms': quote.terms.toInput(),
+      'totalMinor': acceptedTotalMinor,
+      'currency': acceptedCurrency,
+    });
+    // If protected storage is unavailable, do not send the reservation.
+    await write(_key, record);
+    final result = await client.reserve(
+      quote,
+      acceptedTotalMinor: acceptedTotalMinor,
+      acceptedCurrency: acceptedCurrency,
+    );
+    _observed = record;
+    return result;
+  });
+
+  /// On restart, only read the original reservation. Missing/ambiguous
+  /// responses preserve the record; never infer failure or retry a write.
+  Future<BookingJson?> recover() => _exclusive(() async {
+    _observed = null;
+    final record = await read(_key);
+    if (record == null) return null;
+    final data = jsonDecode(record);
+    if (data is! Map<String, dynamic> ||
+        data['version'] != 1 ||
+        data['currency'] != 'KGS' ||
+        data['terms'] is! Map<String, dynamic> ||
+        data['totalMinor'] is! int ||
+        data['totalMinor'] < 1 ||
+        data['totalMinor'] > 3000000000) {
+      throw StateError('invalid_recovery_record');
+    }
+    final input = data['terms'] as Map<String, dynamic>;
+    final terms = RentalTerms(
+      id: input['id'] as String,
+      carId: input['carId'] as String,
+      startDay: input['startDay'] as String,
+      endDay: input['endDay'] as String,
+      routeId: input['routeId'] as String?,
+    );
+    final result = await client.reconcile(
+      terms,
+      expectedTotalMinor: data['totalMinor'] as int,
+    );
+    _observed = record;
+    return result;
+  });
+
+  /// Call only after the user sees the reconciled result (including cancelled).
+  /// Crash before acknowledgement leaves the record available for recovery.
+  Future<void> acknowledge() => _exclusive(() async {
+    final record = await read(_key);
+    if (record == null || _observed == null || record != _observed) {
+      throw StateError('recovery_not_observed');
+    }
+    await remove(_key);
+    _observed = null;
+  });
+}

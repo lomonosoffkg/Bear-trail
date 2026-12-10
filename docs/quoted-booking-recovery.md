@@ -1,0 +1,20 @@
+# Quoted booking recovery (isolated mobile module)
+
+The journal is not wired to the demo or live app. The future UI must construct
+one coordinator for a verified stable account and canonical API environment,
+with a transport bound to that same session. Use the secure storage factory
+on native clients; never use plain SharedPreferences for this record.
+
+Before sending a user-accepted reservation, persist its original ID, terms,
+amount and currency. A crash or ambiguous reply must not generate a new ID.
+On startup or reauthentication, recover with getReservation only. Never infer
+that a missing response means the car was not reserved. Keep the record until
+the user sees the verified state and explicitly acknowledges it. Do not show
+cancelled as active. A storage failure blocks the write. Malformed or unresolved
+records remain intact for a future explicit recovery process.
+
+One in-process coordinator serializes access; cross-process locking, actual
+session binding, UI integration and a safe explicit resolution for a proven
+nonexistent reservation remain release gates. The existing demo and network
+gateway are unchanged. No real session, remote database, customer or GPX data
+is used in these tests.
