@@ -211,11 +211,11 @@ void main() {
     revision++;
     await store.refreshVisibility();
     await tester.pumpAndSettle();
-    expect(find.text('Маршруты'), findsOneWidget);
-    expect(find.text('Тестовый маршрут'), findsNothing);
-    await tester.tap(find.text('Маршруты'));
-    await tester.pumpAndSettle();
+    // The selected stable tab can be restored; the heading and nav label
+    // may have identical text. Check the destination count and page type.
+    expect(find.byType(NavigationDestination), findsNWidgets(4));
     expect(find.byType(RoutesView), findsOneWidget);
+    expect(find.text('Тестовый маршрут'), findsNothing);
     // Restore the individual route without replacing catalog data.
     allowed = ['routes', 'synthetic-ui-route'];
     revision++;
