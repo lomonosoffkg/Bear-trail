@@ -15,7 +15,7 @@ class RoutesView extends StatelessWidget {
     return ListView(padding: const EdgeInsets.all(18), children: [
       SectionTitle(t('routes')),
       const SizedBox(height: 12),
-      for (final route in store.list('routes').where((r) => r['active'] == true))
+      for (final route in store.visibleRoutes)
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
             if ((route['photo'] as String? ?? '').isNotEmpty)
@@ -38,6 +38,8 @@ class RoutesView extends StatelessWidget {
             ]),
             const SizedBox(height: 12),
             FilledButton(onPressed: () async {
+              final routeId = route['id'] as String;
+              if (!store.canOpenRoute(routeId)) return;
               final id = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
                 title: Text(t('routeCars')),
                 children: [
@@ -47,7 +49,7 @@ class RoutesView extends StatelessWidget {
                         child: Text('${car['model']} · ${car['edition']}')),
                 ],
               ));
-              if (id == null || !context.mounted) return;
+              if (id == null || !context.mounted || !store.canOpenRoute(routeId)) return;
               final booked = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => VehicleView(store: store, id: id)));
               if (booked == true && context.mounted) onBooked();
             }, child: Text(t('routeCars'))),

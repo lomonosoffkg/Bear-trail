@@ -9,12 +9,23 @@ rollback and malformed IDs, and invalidates in-flight results on connection
 changes. Public HTTPS GET sends only platform, follows no redirects, caps the
 response body, and has a bounded total timeout. No dependencies added.
 
-This module is intentionally not yet wired to the existing DemoGateway,
-TrailStore, screens or app startup. The public visibility endpoint is not yet
-deployed; no production traffic is initiated. Next: agree on authoritative IDs,
-connect refresh/lifecycle/expiry notification and enforce per-route and section
-visibility in catalog, detail, GPX and action entry points. Existing legal,
-emergency and historical booking access stay independent. Server-side policy
-enforcement is mandatory; platform is not an authenticated identity. Do not
-persist visibility or use a demo fallback in production when policy is missing.
-CI tests are synthetic; they do not validate real D1, Access or a physical phone.
+First integration slice: TrailStore and RoutesView use the server projection
+for each route's stable ID, intersected with the existing active flag. Both
+entry to the route's vehicle picker and return from it recheck current policy.
+The list is not mutated and historical orders are not filtered. A real gateway
+without valid policy hides all route records; DemoGateway retains its local
+demo catalog when there is no injected session. Home suspends policy on
+backgrounding and resumes it in foreground; while active, a one-second
+expiry check updates the rendered list and a 20-second poll refreshes policy.
+Detected request failures clear the projection. There is no connectivity
+plugin, so an otherwise silent network loss is not detected instantly:
+freshness is bounded by the existing request-start TTL and the next poll.
+Server-side policy enforcement remains mandatory.
+
+A live mobile build must explicitly provide BEAR_VISIBILITY_ORIGIN in
+addition to BEAR_API_URL; no production endpoint is configured here and
+demo builds initiate no visibility traffic. The authoritative production ID
+registry, other section/menu controls, direct API/GPX policy enforcement and
+live integration remain release gates. Do not persist policy or fall back to
+demo in production. Tests are synthetic; they do not validate real D1, Access
+or a physical phone.

@@ -1,13 +1,37 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/gateway.dart';
 import 'core/store.dart';
+import 'core/visibility_session.dart';
 import 'features/fleet.dart';
 import 'features/profile.dart';
 import 'features/style.dart';
 import 'features/routes.dart';
+
+// An origin must be explicitly configured for a live build. Demo builds
+// never contact the public visibility API.
+VisibilitySession? _configuredVisibility() {
+  const origin = String.fromEnvironment('BEAR_VISIBILITY_ORIGIN');
+  if (apiUrl.isEmpty || origin.isEmpty) return null;
+  if (!Platform.isAndroid && !Platform.isIOS) return null;
+  final uri = Uri.tryParse(origin);
+  if (uri == null) return null;
+  try {
+    final http = PublicVisibilityHttp(uri);
+    return VisibilitySession(
+      Platform.isAndroid ? VisibilityPlatform.android : VisibilityPlatform.ios,
+      http.load,
+    );
+  } on ArgumentError {
+    // A bad build setting must not hide legal or historical information.
+    return null;
+  }
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +39,7 @@ void main() {
   final store = TrailStore(
     gateway: apiUrl.isEmpty ? DemoGateway(prefs) : ApiGateway(apiUrl),
     prefs: prefs,
+    visibility: _configuredVisibility(),
   );
   runApp(BearTrail(store: store));
   store.initialize();
@@ -54,15 +79,29 @@ class _HomeState extends State<Home> {
   void initState() {
     super.initState();
     lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        if (state == AppLifecycleState.resumed) {
+          unawaited(widget.store.resumeVisibility());
+        } else {
+          widget.store.suspendVisibility();
+        }
+      },
       onResume: () {
         if (widget.store.state != null) widget.store.refresh();
       },
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(widget.store.resumeVisibility());
+      }
+    });
   }
 
   @override
   void dispose() {
     lifecycle.dispose();
+    widget.store.suspendVisibility(notify: false);
     super.dispose();
   }
 

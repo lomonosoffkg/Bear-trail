@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:bear_trail/core/engine.dart';
 import 'package:bear_trail/core/gateway.dart';
 import 'package:bear_trail/core/store.dart';
+import 'package:bear_trail/core/visibility_session.dart';
 import 'package:bear_trail/main.dart';
 import 'package:bear_trail/features/fleet.dart';
 import 'package:bear_trail/features/profile.dart';
@@ -151,8 +152,25 @@ void main() {
         'gpx': '',
       },
     ];
-    final store = TrailStore(gateway: gateway, prefs: TestPreferences())
-      ..state = await gateway.call('snapshot');
+    var allowed = <String>['synthetic-ui-route'];
+    var revision = 1;
+    final session = VisibilitySession(
+      VisibilityPlatform.ios,
+      (platform) async => {
+        'platform': platform.name,
+        'revision': revision,
+        'issuedAt': 0,
+        'expiresAt': 60000,
+        'ids': allowed,
+      },
+    );
+    final store = TrailStore(
+      gateway: gateway,
+      prefs: TestPreferences(),
+      visibility: session,
+    )..state = await gateway.call('snapshot');
+    await store.resumeVisibility();
+    addTearDown(store.dispose);
     await tester.pumpWidget(BearTrail(store: store));
     await tester.tap(find.text('Маршруты'));
     await tester.pumpAndSettle();
@@ -174,6 +192,80 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(OrdersView), findsOneWidget);
     expect(store.orders, isEmpty);
+    await tester.tap(find.text('Маршруты'));
+    await tester.pumpAndSettle();
+    allowed = [];
+    revision++;
+    await store.refreshVisibility();
+    await tester.pumpAndSettle();
+    expect(find.text('Тестовый маршрут'), findsNothing);
+    expect(store.list('routes'), hasLength(1));
+    expect(store.canOpenRoute('synthetic-ui-route'), isFalse);
+    await tester.tap(find.text('Бронирования'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OrdersView), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('live routes deny without policy and keep historical orders', () {
+    final store = TrailStore(gateway: TestGateway(), prefs: TestPreferences())
+      ..state = {
+        'routes': [{'id': 'route1', 'active': true}],
+        'orders': [{'id': 'history'}],
+      };
+    expect(store.visibleRoutes, isEmpty);
+    expect(store.canOpenRoute('route1'), isFalse);
+    expect(store.orders.single['id'], 'history');
+    store.dispose();
+  });
+
+  test('route policy expires, suspends and restores without deleting data', () async {
+    var now = 0;
+    var ids = <String>['route1'];
+    var revision = 1;
+    final session = VisibilitySession(
+      VisibilityPlatform.android,
+      (platform) async => {
+        'platform': platform.name,
+        'revision': revision,
+        'issuedAt': 0,
+        'expiresAt': 1000,
+        'ids': ids,
+      },
+      monotonicMs: () => now,
+    );
+    final store = TrailStore(
+      gateway: TestGateway(),
+      prefs: TestPreferences(),
+      visibility: session,
+    )..state = {
+        'routes': [
+          {'id': 'route1', 'active': true},
+          {'id': 'route2', 'active': true},
+          {'id': 'inactive', 'active': false},
+        ],
+        'orders': [{'id': 'history'}],
+      };
+    try {
+      await store.resumeVisibility();
+      expect(store.canOpenRoute('route1'), isTrue);
+      expect(store.canOpenRoute('route2'), isFalse);
+      now = 1000;
+      expect(store.visibleRoutes, isEmpty);
+      ids = ['route2', 'inactive'];
+      revision++;
+      await store.refreshVisibility();
+      expect(store.canOpenRoute('route2'), isTrue);
+      expect(store.canOpenRoute('inactive'), isFalse);
+      store.suspendVisibility();
+      expect(store.visibleRoutes, isEmpty);
+      expect(store.orders.single['id'], 'history');
+      expect(store.list('routes'), hasLength(3));
+      await store.resumeVisibility();
+      expect(store.canOpenRoute('route2'), isTrue);
+    } finally {
+      store.dispose();
+    }
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -8,17 +9,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'engine.dart';
 import 'gateway.dart';
 import 'words.dart';
+import 'visibility_session.dart';
 
 class TrailStore extends ChangeNotifier {
   TrailStore({
     required this.gateway,
     required this.prefs,
     FlutterSecureStorage? storage,
+    this.visibility,
   }) : storage = storage ?? const FlutterSecureStorage();
 
   final Gateway gateway;
   final SharedPreferencesAsync prefs;
   final FlutterSecureStorage storage;
+  final VisibilitySession? visibility;
+  Timer? _visibilityTimer;
+  Object? _visibilityRequest;
+  List<String> _publishedRouteIds = const [];
   String language = 'ru';
   String currency = 'KGS';
   String? _token;
@@ -34,6 +41,70 @@ class TrailStore extends ChangeNotifier {
   List<Json> get orders => list('orders');
   List<Json> list(String key) => (state?[key] as List? ?? []).cast<Json>();
   String t(String key) => word(language, key);
+
+  // Never fall back to unfiltered routes in a real gateway. Historical orders
+  // and the independent safety information are not filtered by this projection.
+  bool _routeAllowed(Json route) {
+    final id = route['id'];
+    return route['active'] == true &&
+        id is String &&
+        (visibility?.visible(id) ?? demo);
+  }
+
+  List<Json> get visibleRoutes =>
+      list('routes').where(_routeAllowed).toList(growable: false);
+
+  bool canOpenRoute(String id) =>
+      list('routes').any((route) => route['id'] == id && _routeAllowed(route));
+
+  void _publishVisibility() {
+    final ids = visibleRoutes.map((route) => route['id'] as String).toList();
+    if (listEquals(ids, _publishedRouteIds)) return;
+    _publishedRouteIds = ids;
+    notifyListeners();
+  }
+
+  Future<void> resumeVisibility() async {
+    final session = visibility;
+    if (session == null || _visibilityTimer != null) return;
+    session.setOnline(true);
+    _visibilityTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      // Remove expired projections even when no user action occurs.
+      _publishVisibility();
+      if (timer.tick % 20 == 0) unawaited(refreshVisibility());
+    });
+    await refreshVisibility();
+  }
+
+  Future<void> refreshVisibility() async {
+    final session = visibility;
+    if (session == null || _visibilityTimer == null ||
+        _visibilityRequest != null) {
+      return;
+    }
+    final ticket = Object();
+    _visibilityRequest = ticket;
+    await session.refresh();
+    // A suspended or disposed store must ignore late responses.
+    if (!identical(_visibilityRequest, ticket)) return;
+    _visibilityRequest = null;
+    _publishVisibility();
+  }
+
+  void suspendVisibility({bool notify = true}) {
+    _visibilityTimer?.cancel();
+    _visibilityTimer = null;
+    _visibilityRequest = null;
+    visibility?.setOnline(false);
+    _publishedRouteIds = const [];
+    if (notify && visibility != null) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    suspendVisibility(notify: false);
+    super.dispose();
+  }
   Future<Json> availability(String id) =>
       gateway.call('availability', {'car': id}, _token);
 
@@ -65,6 +136,12 @@ class TrailStore extends ChangeNotifier {
       return false;
     } finally {
       busy = false;
+      // Gateway snapshots may arrive after the visibility projection. Track
+      // what the next frame will actually render, including this new catalog.
+      if (visibility != null) {
+        _publishedRouteIds =
+            visibleRoutes.map((route) => route['id'] as String).toList();
+      }
       notifyListeners();
     }
   }
