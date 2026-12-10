@@ -273,7 +273,11 @@ class TrailStore extends ChangeNotifier {
     await _refresh();
   });
 
-  Future<bool> mutate(String action, Json input) => _run(() async {
+  Future<bool> mutate(String action, Json input, {String? routeId}) => _run(() async {
+    // Recheck after any authentication dialog and immediately before sending.
+    if (action == 'book' && routeId != null && !canOpenRoute(routeId)) {
+      throw const TrailError('forbidden');
+    }
     await gateway.call(action, input, _token);
     await _refresh();
   });

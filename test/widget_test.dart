@@ -186,6 +186,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(VehicleView), findsOneWidget);
     expect(find.text('Выбрать даты'), findsOneWidget);
+    // A route may close while its vehicle screen is already on the stack.
+    allowed = ['routes'];
+    revision++;
+    await store.refreshVisibility();
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрать даты'), findsNothing);
+    expect(find.byType(VehicleView), findsOneWidget);
+    // A stale callback must not send a new booking through the gateway.
+    expect(
+      await store.mutate('book', {}, routeId: 'synthetic-ui-route'),
+      isFalse,
+    );
+    expect(store.error, 'forbidden');
+    expect(store.orders, isEmpty);
+    allowed = ['routes', 'synthetic-ui-route'];
+    revision++;
+    await store.refreshVisibility();
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрать даты'), findsOneWidget);
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.byType(RoutesView), findsOneWidget);

@@ -54,7 +54,7 @@ class RoutesView extends StatelessWidget {
               if (id == null || !context.mounted || !store.canOpenRoute(routeId)) {
                 return;
               }
-              final booked = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => VehicleView(store: store, id: id)));
+              final booked = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => VehicleView(store: store, id: id, routeId: routeId)));
               if (booked == true && context.mounted) onBooked();
             }, child: Text(t('routeCars'))),
           ],

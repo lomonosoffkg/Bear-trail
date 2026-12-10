@@ -39,3 +39,13 @@ include the `routes` section and its child relationships before live use.
 Fleet, permits and other section controls are not part of this change. Do not persist policy or fall back to
 demo in production. Tests are synthetic; they do not validate real D1, Access
 or a physical phone.
+
+Third integration slice: a route-origin VehicleView retains the stable route
+ID locally, hides the booking screen when that route or its parent closes,
+and rechecks permission immediately before a new booking request (including
+after login). The normal fleet vehicle view has no route ID and is unchanged.
+Regression coverage closes and restores the route with the vehicle screen
+already open, and checks that a stale booking action is rejected by TrailStore.
+This is a client guard only: the existing booking API payload is unchanged
+and carries no route ID. Server-authoritative route-linked booking and
+atomic policy enforcement still require an agreed API contract before launch.

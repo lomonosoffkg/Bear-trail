@@ -300,9 +300,15 @@ class _FleetCard extends StatelessWidget {
 }
 
 class VehicleView extends StatefulWidget {
-  const VehicleView({super.key, required this.store, required this.id});
+  const VehicleView({
+    super.key,
+    required this.store,
+    required this.id,
+    this.routeId,
+  });
   final TrailStore store;
   final String id;
+  final String? routeId;
   @override
   State<VehicleView> createState() => _VehicleViewState();
 }
@@ -328,6 +334,13 @@ class _VehicleViewState extends State<VehicleView> {
     builder: (context, _) {
       final s = widget.store;
       final t = s.t;
+      final routeId = widget.routeId;
+      if (routeId != null && !s.canOpenRoute(routeId)) {
+        return Scaffold(
+          appBar: AppBar(title: Text(t('fleet'))),
+          body: Center(child: Text(t('notFound'))),
+        );
+      }
       final car = s.cars.where((c) => c['id'] == widget.id).firstOrNull;
       final modes = [
         'self',
@@ -493,6 +506,9 @@ class _VehicleViewState extends State<VehicleView> {
                     onPressed: range == null || option == null || s.busy
                         ? null
                         : () async {
+                            if (routeId != null && !s.canOpenRoute(routeId)) {
+                              return;
+                            }
                             if (s.user == null) {
                               if (await showAuth(context, s) != true ||
                                   !context.mounted) {
@@ -505,7 +521,7 @@ class _VehicleViewState extends State<VehicleView> {
                               'extras': selected.map((entry) => entry.key).toList(),
                               'start': TrailEngine.dateKey(range.start),
                               'end': TrailEngine.dateKey(range.end),
-                            });
+                            }, routeId: routeId);
                             if (!context.mounted) return;
                             if (ok) {
                               notice(context, t('booked'));
