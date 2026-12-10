@@ -24,6 +24,22 @@ class TestGateway implements Gateway {
   ]) async => engine.execute(action, input, token);
 }
 
+class RecordingBookingGateway implements Gateway {
+  final actions = <String>[];
+  final inputs = <Json>[];
+
+  @override
+  Future<Json> call(
+    String action, [
+    Json input = const {},
+    String? token,
+  ]) async {
+    actions.add(action);
+    inputs.add(Map<String, dynamic>.of(input));
+    throw const TrailError('forbidden');
+  }
+}
+
 class TestPreferences implements SharedPreferencesAsync {
   @override
   Future<void> setString(String key, String value) async {}
@@ -246,6 +262,52 @@ void main() {
     expect(find.byType(OrdersView), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  test('route-origin RPC retains ID and never falls back to book', () async {
+    final gateway = RecordingBookingGateway();
+    final session = VisibilitySession(
+      VisibilityPlatform.android,
+      (platform) async => {
+        'platform': platform.name,
+        'revision': 1,
+        'issuedAt': 0,
+        'expiresAt': 60000,
+        'ids': ['routes', 'route1'],
+      },
+    );
+    final store = TrailStore(
+      gateway: gateway,
+      prefs: TestPreferences(),
+      visibility: session,
+    )..state = {
+      'routes': [{'id': 'route1', 'active': true}],
+    };
+    try {
+      await store.resumeVisibility();
+      expect(
+        await store.mutate('book', {'car': '1'}, routeId: 'route1'),
+        isFalse,
+      );
+      expect(store.error, 'forbidden');
+      expect(gateway.actions, ['bookRoute']);
+      expect(gateway.inputs.single, {
+        'car': '1',
+        'routeId': 'route1',
+        'platform': 'android',
+      });
+      store.suspendVisibility();
+      expect(
+        await store.mutate('book', {'car': '1'}, routeId: 'route1'),
+        isFalse,
+      );
+      expect(gateway.actions, ['bookRoute']);
+      expect(await store.mutate('book', {'car': '1'}), isFalse);
+      expect(gateway.actions, ['bookRoute', 'book']);
+      expect(gateway.inputs.last, {'car': '1'});
+    } finally {
+      store.dispose();
+    }
   });
 
   test('live routes deny without policy and keep historical orders', () {

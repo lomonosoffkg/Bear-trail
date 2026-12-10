@@ -275,8 +275,25 @@ class TrailStore extends ChangeNotifier {
 
   Future<bool> mutate(String action, Json input, {String? routeId}) => _run(() async {
     // Recheck after any authentication dialog and immediately before sending.
-    if (action == 'book' && routeId != null && !canOpenRoute(routeId)) {
-      throw const TrailError('forbidden');
+    if (action == 'book' && routeId != null) {
+      if (!canOpenRoute(routeId)) {
+        throw const TrailError('forbidden');
+      }
+      if (!demo) {
+        final session = visibility;
+        if (session == null) {
+          throw const TrailError('forbidden');
+        }
+        // Never downgrade a route-linked request to ordinary rental.
+        // Legacy servers reject this action until the D1 guard is wired.
+        await gateway.call('bookRoute', {
+          ...input,
+          'routeId': routeId,
+          'platform': session.platform.name,
+        }, _token);
+        await _refresh();
+        return;
+      }
     }
     await gateway.call(action, input, _token);
     await _refresh();

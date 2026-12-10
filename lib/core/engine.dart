@@ -347,6 +347,9 @@ class TrailEngine {
         if (token != null) sessions.remove(_sessionKey(token));
         return {};
       case 'book':
+        // This writer has no shared D1 policy transaction. Do not silently
+        // discard route context on a legacy car-only RPC.
+        _require(!input.containsKey('routeId'), 'forbidden');
         _require(user != null, 'signInRequired');
         final car = _car(input['car']);
         _require(

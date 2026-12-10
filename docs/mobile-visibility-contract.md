@@ -49,3 +49,17 @@ already open, and checks that a stale booking action is rejected by TrailStore.
 This is a client guard only: the existing booking API payload is unchanged
 and carries no route ID. Server-authoritative route-linked booking and
 atomic policy enforcement still require an agreed API contract before launch.
+
+Fourth integration slice: a non-demo route-origin booking sends the distinct
+`bookRoute` action with `routeId` and platform presentation context, never
+falling back to the car-only `book` action after a server rejection. The legacy
+Dart writer rejects the new action via its existing client allowlist and also
+rejects a routeId on the old action rather than silently discarding it.
+Ordinary rentals and local demo behavior are unchanged. This is a deliberately
+fail-closed transition, not an implemented production booking endpoint. The
+future authenticated writer must resolve the authoritative route and enforce
+policy and inventory atomically with actual order persistence, not insert a
+separate demo intent first. Platform claims are not authentication; global
+safety restrictions apply to every channel. A route-free car rental remains a
+separate operation and does not authorize access to closed routes. No new
+production endpoint, data migration or deployment is configured here.
