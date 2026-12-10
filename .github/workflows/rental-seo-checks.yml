@@ -12,8 +12,8 @@ permissions:
 
 jobs:
   verify-patches:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Check out the proposed release package
         uses: actions/checkout@v4
@@ -39,3 +39,23 @@ jobs:
           git -C "$test_source" apply --check "$release_root/release/production-rental-ru-en.patch"
           git -C "$test_source" apply "$release_root/release/production-rental-ru-en.patch"
           python3 "$release_root/release/validate_localized_rental.py" "$GITHUB_WORKSPACE/.release-check/before" "$test_source/public"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned browser test dependencies
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium webkit
+      - name: Check RU and EN in desktop and mobile browser viewports
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/rental-browser-evidence"
+          python -u release/rental-browser.test.py .release-check/website/public "$RUNNER_TEMP/rental-browser-evidence" 2>&1 | tee "$RUNNER_TEMP/rental-browser-evidence/browser-log.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rental-browser-evidence
+          path: ${{ runner.temp }}/rental-browser-evidence
+          if-no-files-found: warn
+          retention-days: 7
