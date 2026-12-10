@@ -1,0 +1,133 @@
+import 'package:bear_trail/core/quoted_booking.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  final now = DateTime.utc(2026, 12, 11);
+  final expiry = now.millisecondsSinceEpoch ~/ 1000 + 300;
+  RentalTerms terms([String? route]) => RentalTerms(
+    id: 'synthetic-1',
+    carId: 'synthetic-car',
+    startDay: '2027-02-20',
+    endDay: '2027-02-23',
+    routeId: route,
+  );
+
+  BookingJson quoteResult(RentalTerms t) => {
+    'id': t.id,
+    'dailyRateMinor': 1000000,
+    'totalMinor': 3000000,
+    'currency': 'KGS',
+    'expiresAt': expiry,
+    'policyRevision': 1,
+  };
+
+  BookingJson reservation(RentalTerms t, [String status = 'pending']) => {
+    ...t.toInput(),
+    'currency': 'KGS',
+    'totalMinor': 3000000,
+    'status': status,
+  };
+
+  test('ordinary and route commands use exact server terms', () async {
+    for (final route in [null, 'synthetic-route']) {
+      final t = terms(route);
+      final actions = <String>[];
+      final client = QuotedBookingClient((action, input) async {
+        actions.add(action);
+        if (action.startsWith('quote')) {
+          expect(input, t.toInput());
+          return quoteResult(t);
+        }
+        if (action.startsWith('reserve')) {
+          expect(input, {
+            ...t.toInput(),
+            'acceptedTotalMinor': 3000000,
+            'acceptedCurrency': 'KGS',
+          });
+          return {'accepted': true};
+        }
+        expect(input, {'id': t.id});
+        return reservation(t);
+      }, clock: () => now);
+      final quote = await client.quote(t);
+      expect(quote.totalMinor, 3000000);
+      final result = await client.reserve(
+        quote,
+        acceptedTotalMinor: quote.totalMinor,
+        acceptedCurrency: quote.currency,
+      );
+      expect(result['status'], 'pending');
+      expect(actions, [
+        route == null ? 'quoteRental' : 'quoteRouteRental',
+        route == null ? 'reserveRental' : 'reserveRouteRental',
+        'getReservation',
+      ]);
+    }
+  });
+
+  test('wrong price, currency and expired quote never send write', () async {
+    var clock = now;
+    var calls = 0;
+    final t = terms();
+    final client = QuotedBookingClient((action, input) async {
+      calls++;
+      expect(action, 'quoteRental');
+      return quoteResult(t);
+    }, clock: () => clock);
+    final quote = await client.quote(t);
+    await expectLater(
+      client.reserve(quote, acceptedTotalMinor: 1, acceptedCurrency: 'KGS'),
+      throwsStateError,
+    );
+    await expectLater(
+      client.reserve(quote, acceptedTotalMinor: 3000000, acceptedCurrency: 'USD'),
+      throwsStateError,
+    );
+    clock = now.add(const Duration(seconds: 300));
+    await expectLater(
+      client.reserve(quote, acceptedTotalMinor: 3000000, acceptedCurrency: 'KGS'),
+      throwsStateError,
+    );
+    expect(calls, 1);
+  });
+
+  test('lost write response reconciles original key without another write', () async {
+    final t = terms('synthetic-route');
+    final actions = <String>[];
+    final client = QuotedBookingClient((action, input) async {
+      actions.add(action);
+      if (action == 'quoteRouteRental') return quoteResult(t);
+      if (action == 'reserveRouteRental') throw StateError('lost response');
+      expect(input, {'id': t.id});
+      return reservation(t, 'cancelled');
+    }, clock: () => now);
+    final q = await client.quote(t);
+    await expectLater(
+      client.reserve(q, acceptedTotalMinor: q.totalMinor, acceptedCurrency: q.currency),
+      throwsStateError,
+    );
+    final result = await client.reconcile(t, expectedTotalMinor: q.totalMinor);
+    expect(result['status'], 'cancelled');
+    expect(actions, ['quoteRouteRental', 'reserveRouteRental', 'getReservation']);
+  });
+
+  test('invalid server quote and mismatched reservation fail closed', () async {
+    final t = terms();
+    final client = QuotedBookingClient((action, input) async {
+      if (action == 'quoteRental') return {...quoteResult(t), 'totalMinor': 5};
+      return {...reservation(t), 'carId': 'other-car'};
+    }, clock: () => now);
+    await expectLater(client.quote(t), throwsStateError);
+    await expectLater(
+      client.reconcile(t, expectedTotalMinor: 3000000),
+      throwsStateError,
+    );
+  });
+
+  test('invalid calendar date rejected locally', () {
+    expect(() => RentalTerms(
+      id: 'synthetic-1', carId: 'synthetic-car',
+      startDay: '2027-02-30', endDay: '2027-03-03',
+    ), throwsArgumentError);
+  });
+}
