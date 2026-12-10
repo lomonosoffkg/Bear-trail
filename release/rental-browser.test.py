@@ -10,6 +10,37 @@ from playwright.sync_api import sync_playwright, expect
 
 WA = "https://wa.me/message/FWLP27IPSRIPC1"
 
+def check_first_screen(page, language, label):
+    if label != "mobile":
+        return
+    result = page.evaluate("""(language) => {
+        const h = document.querySelector('.rental-hero h1');
+        const status = document.querySelector('.rental-hero .rental-status');
+        const links = [...document.querySelectorAll('.rental-hero .hero-actions a')];
+        const word = language === 'ru' ? 'внедорожников' : 'Kyrgyzstan';
+        const node = h.firstChild;
+        const start = node.textContent.indexOf(word);
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + word.length);
+        return {wordRects: range.getClientRects().length,
+                headingWidth: h.getBoundingClientRect().width,
+                statusBottom: status.getBoundingClientRect().bottom,
+                viewport: innerHeight,
+                actions: links.map(a => {
+                    const r = a.getBoundingClientRect();
+                    return {top:r.top, bottom:r.bottom, height:r.height, left:r.left, right:r.right};
+                }), width: innerWidth};
+    }""", language)
+    assert result["wordRects"] == 1, f"{language} heading splits a word: {result}"
+    assert len(result["actions"]) == 2, result
+    for rect in result["actions"]:
+        assert rect["height"] >= 44 and rect["top"] >= result["statusBottom"] - 1, result
+        assert rect["bottom"] <= result["viewport"] + 1, f"{language} contact below fold: {result}"
+        assert rect["left"] >= 0 and rect["right"] <= result["width"] + 1, result
+    print(f"PASS {language} mobile first screen: intact heading word, demo notice, both touch targets", flush=True)
+
+
 def main():
     public, evidence = map(Path, sys.argv[1:])
     public = public.resolve()
@@ -49,6 +80,7 @@ def main():
                                 expect(page.locator("#rental-questions details").first).to_have_attribute("open", "")
                                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "RU horizontal overflow"
                                 page.evaluate("scrollTo(0, 0)")
+                                check_first_screen(page, "ru", label)
                                 page.screenshot(path=evidence / f"{tag}-ru.png")
                                 # Test the existing calculator with its explicitly demo rates.
                                 page.locator('#fleet a[onclick="choose(1)"]').click()
@@ -69,6 +101,7 @@ def main():
                                 expect(page.locator("#rental-questions details").first).to_have_attribute("open", "")
                                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "EN horizontal overflow"
                                 page.evaluate("scrollTo(0, 0)")
+                                check_first_screen(page, "en", label)
                                 page.screenshot(path=evidence / f"{tag}-en.png")
                                 page.locator('a[href="/#booking"]').click()
                                 expect(page).to_have_url(origin + "/#booking")

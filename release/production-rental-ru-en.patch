@@ -1,9 +1,9 @@
 diff --git a/public/assets/rental-seo.css b/public/assets/rental-seo.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..662abd8121ac76578e38e6ed3ccfa34d2bd105a3
+index 0000000000000000000000000000000000000000..1e232dc4ddfb84172f5ebaae73845986f8e09d6c
 --- /dev/null
 +++ b/public/assets/rental-seo.css
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,43 @@
 +/* Shared rental content; keeps the existing application's CSS intact. */
 +.language-nav{gap:8px;align-items:center}
 +.language-nav a{padding:8px 10px;border:1px solid #647365;border-radius:6px;font-size:14px}
@@ -25,6 +25,28 @@ index 0000000000000000000000000000000000000000..662abd8121ac76578e38e6ed3ccfa34d
 +.skip-link:focus{transform:translateY(0)}
 +a:focus-visible,summary:focus-visible{outline:3px solid #ff681f;outline-offset:4px}
 +@media(max-width:600px){.rental-answers details{padding:16px}.rental-hero .hero-actions{align-items:stretch}.rental-hero .hero-actions a{max-width:100%;overflow-wrap:anywhere}.language-nav a{min-height:44px;display:inline-flex;align-items:center}}
++/* Compact first screen on phones; keep the demo notice ahead of the contact actions. */
++@media(max-width:600px){
++  body>header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;padding:10px 16px}
++  body>header .brand{font-size:20px;letter-spacing:1.5px}
++  body>header>nav:not(.language-nav){grid-column:1/-1;grid-row:2;gap:6px 12px;font-size:14px;line-height:1.5}
++  body>header>.language-nav{grid-column:2;grid-row:1;gap:5px;justify-content:flex-end}
++  body>header>.language-nav a{padding:5px 7px;font-size:13px;min-height:44px}
++  .hero.rental-hero{padding:16px 16px 20px}
++  .rental-hero h1{font-size:clamp(26px,7.5vw,34px);line-height:1.12;margin:9px 0 12px;overflow-wrap:normal;word-break:normal}
++  .rental-hero>small{font-size:12px}
++  .rental-hero>p{font-size:14px;line-height:1.45;margin:10px 0}
++  .rental-hero .brand-line{font-size:13px;line-height:1.35;letter-spacing:.025em;margin:7px 0}
++  .rental-hero .rental-status{font-size:13px;line-height:1.4;padding:8px 10px;margin:10px 0 12px}
++  .rental-hero .hero-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch}
++  .rental-hero .hero-actions a{display:flex;align-items:center;justify-content:center;text-align:center;min-height:48px;padding:8px;font-size:14px;line-height:1.3;overflow-wrap:normal}
++}
++@media(max-width:350px){
++  body>header{grid-template-columns:1fr}
++  body>header>.language-nav{grid-column:1;grid-row:2;justify-content:flex-start}
++  body>header>nav:not(.language-nav){grid-row:3}
++  .rental-hero .hero-actions{grid-template-columns:1fr}
++}
 diff --git a/public/en/index.html b/public/en/index.html
 new file mode 100644
 index 0000000000000000000000000000000000000000..01eedff5865576c0843dad38333823b3dd3110c7

@@ -71,3 +71,7 @@ This change does not establish complete visual testing on real mobile devices or
 - [Bukvarix: API metric definitions](https://www.bukvarix.com/api_keywords.html)
 
 Cloudflare's default HTML handling serves a folder index at a trailing-slash URL, matching the proposed `/en/` canonical. The actual production response still requires verification after an authorized release.
+
+## Mobile first-screen correction (10 December 2026)
+
+The reviewed 375×667 screenshots showed a split Russian heading word and contact controls below the fold. Only the shared release CSS changed; both language HTML blobs, the demo notice, existing scripts, routes, calculator and contact URLs remain unchanged. Mobile header spacing, heading size, hero spacing and touch targets are adjusted. The browser suite now checks whole-word rendering, that the demo notice precedes the two actions, and that both actions fit within the 375×667 viewport in Chromium and WebKit. Results must be confirmed in CI on the new SHA; narrower screens may require scrolling. No publication.
