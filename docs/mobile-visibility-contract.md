@@ -25,7 +25,17 @@ Server-side policy enforcement remains mandatory.
 A live mobile build must explicitly provide BEAR_VISIBILITY_ORIGIN in
 addition to BEAR_API_URL; no production endpoint is configured here and
 demo builds initiate no visibility traffic. The authoritative production ID
-registry, other section/menu controls, direct API/GPX policy enforcement and
-live integration remain release gates. Do not persist policy or fall back to
+registry, remaining section/menu controls, direct API/GPX policy enforcement and
+live integration remain release gates.
+
+Second integration slice: `routes` is the proposed stable section ID already
+used by the administrative browser fixture. A valid projection must include
+both `routes` and the individual active route ID. Home hides the Routes tab
+when the section is not allowed and displays existing bookings if that tab
+was selected; stable tab IDs keep the other destinations unchanged. Section
+changes notify the UI even if the route list is empty. Demo without an
+injected session preserves all demo tabs. The actual server registry must
+include the `routes` section and its child relationships before live use.
+Fleet, permits and other section controls are not part of this change. Do not persist policy or fall back to
 demo in production. Tests are synthetic; they do not validate real D1, Access
 or a physical phone.

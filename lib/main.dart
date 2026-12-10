@@ -108,7 +108,10 @@ class _HomeState extends State<Home> {
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
-    final selected = index < 4 ? index : 0;
+    // Stable tab IDs, not positions in the changing destination list.
+    final tabs = [0, 1, 2, if (store.canShowRoutes) 3];
+    // Keep existing bookings accessible when the selected section closes.
+    final selected = tabs.contains(index) ? index : 1;
     final t = store.t;
     return Scaffold(
       appBar: AppBar(
@@ -210,9 +213,9 @@ class _HomeState extends State<Home> {
               },
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: selected,
+        selectedIndex: tabs.indexOf(selected),
         onDestinationSelected: (value) {
-          setState(() => index = value);
+          setState(() => index = tabs[value]);
           if (widget.store.state != null && !widget.store.demo) {
             widget.store.refresh();
           }
@@ -233,7 +236,11 @@ class _HomeState extends State<Home> {
             selectedIcon: const Icon(Icons.person),
             label: t('profile'),
           ),
-          NavigationDestination(icon: const Icon(Icons.route_outlined), label: t('routes')),
+          if (store.canShowRoutes)
+            NavigationDestination(
+              icon: const Icon(Icons.route_outlined),
+              label: t('routes'),
+            ),
         ],
       ),
     );

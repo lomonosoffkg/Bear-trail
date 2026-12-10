@@ -94,7 +94,8 @@ void main() {
         ..state = await gateway.call('snapshot');
       await tester.pumpWidget(BearTrail(store: store));
       expect(find.text('BEAR TRAIL'), findsOneWidget);
-      expect(find.byType(NavigationDestination), findsNWidgets(4));
+      expect(find.byType(NavigationDestination), findsNWidgets(3));
+      expect(find.text('Маршруты'), findsNothing);
       expect(find.text('Горы ближе.'), findsOneWidget);
       const expeditionOrange = Color(0xFFFF681F);
       final fleetButton = find.ancestor(
@@ -152,7 +153,7 @@ void main() {
         'gpx': '',
       },
     ];
-    var allowed = <String>['synthetic-ui-route'];
+    var allowed = <String>['routes', 'synthetic-ui-route'];
     var revision = 1;
     final session = VisibilitySession(
       VisibilityPlatform.ios,
@@ -194,13 +195,33 @@ void main() {
     expect(store.orders, isEmpty);
     await tester.tap(find.text('Маршруты'));
     await tester.pumpAndSettle();
-    allowed = [];
+    // Even a child ID in an inconsistent projection cannot open its section.
+    allowed = ['synthetic-ui-route'];
     revision++;
     await store.refreshVisibility();
     await tester.pumpAndSettle();
     expect(find.text('Тестовый маршрут'), findsNothing);
     expect(store.list('routes'), hasLength(1));
     expect(store.canOpenRoute('synthetic-ui-route'), isFalse);
+    expect(find.text('Маршруты'), findsNothing);
+    expect(find.byType(OrdersView), findsOneWidget);
+    expect(find.byType(NavigationDestination), findsNWidgets(3));
+    // Restore the section alone: the individually disabled route stays hidden.
+    allowed = ['routes'];
+    revision++;
+    await store.refreshVisibility();
+    await tester.pumpAndSettle();
+    expect(find.text('Маршруты'), findsOneWidget);
+    expect(find.text('Тестовый маршрут'), findsNothing);
+    await tester.tap(find.text('Маршруты'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RoutesView), findsOneWidget);
+    // Restore the individual route without replacing catalog data.
+    allowed = ['routes', 'synthetic-ui-route'];
+    revision++;
+    await store.refreshVisibility();
+    await tester.pumpAndSettle();
+    expect(find.text('Тестовый маршрут'), findsOneWidget);
     await tester.tap(find.text('Бронирования'));
     await tester.pumpAndSettle();
     expect(find.byType(OrdersView), findsOneWidget);
@@ -222,7 +243,7 @@ void main() {
 
   test('route policy expires, suspends and restores without deleting data', () async {
     var now = 0;
-    var ids = <String>['route1'];
+    var ids = <String>['routes', 'route1'];
     var revision = 1;
     final session = VisibilitySession(
       VisibilityPlatform.android,
@@ -253,7 +274,7 @@ void main() {
       expect(store.canOpenRoute('route2'), isFalse);
       now = 1000;
       expect(store.visibleRoutes, isEmpty);
-      ids = ['route2', 'inactive'];
+      ids = ['routes', 'route2', 'inactive'];
       revision++;
       await store.refreshVisibility();
       expect(store.canOpenRoute('route2'), isTrue);

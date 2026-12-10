@@ -26,6 +26,7 @@ class TrailStore extends ChangeNotifier {
   Timer? _visibilityTimer;
   Object? _visibilityRequest;
   List<String> _publishedRouteIds = const [];
+  bool _publishedRoutesSection = false;
   String language = 'ru';
   String currency = 'KGS';
   String? _token;
@@ -44,9 +45,12 @@ class TrailStore extends ChangeNotifier {
 
   // Never fall back to unfiltered routes in a real gateway. Historical orders
   // and the independent safety information are not filtered by this projection.
+  bool get canShowRoutes => visibility?.visible('routes') ?? demo;
+
   bool _routeAllowed(Json route) {
     final id = route['id'];
-    return route['active'] == true &&
+    return canShowRoutes &&
+        route['active'] == true &&
         id is String &&
         (visibility?.visible(id) ?? demo);
   }
@@ -59,7 +63,12 @@ class TrailStore extends ChangeNotifier {
 
   void _publishVisibility() {
     final ids = visibleRoutes.map((route) => route['id'] as String).toList();
-    if (listEquals(ids, _publishedRouteIds)) return;
+    final section = canShowRoutes;
+    if (section == _publishedRoutesSection &&
+        listEquals(ids, _publishedRouteIds)) {
+      return;
+    }
+    _publishedRoutesSection = section;
     _publishedRouteIds = ids;
     notifyListeners();
   }
@@ -97,6 +106,7 @@ class TrailStore extends ChangeNotifier {
     _visibilityRequest = null;
     visibility?.setOnline(false);
     _publishedRouteIds = const [];
+    _publishedRoutesSection = false;
     if (notify && visibility != null) notifyListeners();
   }
 
@@ -139,6 +149,7 @@ class TrailStore extends ChangeNotifier {
       // Gateway snapshots may arrive after the visibility projection. Track
       // what the next frame will actually render, including this new catalog.
       if (visibility != null) {
+        _publishedRoutesSection = canShowRoutes;
         _publishedRouteIds =
             visibleRoutes.map((route) => route['id'] as String).toList();
       }
