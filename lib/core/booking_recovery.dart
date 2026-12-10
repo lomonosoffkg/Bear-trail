@@ -44,8 +44,10 @@ class BookingRecoveryJournal {
         accountId.length > 256 || environment.length > 512) {
       throw ArgumentError('invalid_recovery_scope');
     }
-    return 'bear_booking_recovery_v1_' +
-        base64Url.encode(utf8.encode(jsonEncode([environment, accountId])));
+    final encoded = base64Url.encode(
+      utf8.encode(jsonEncode([environment, accountId])),
+    );
+    return 'bear_booking_recovery_v1_$encoded';
   }
 
   Future<T> _exclusive<T>(Future<T> Function() work) async {
