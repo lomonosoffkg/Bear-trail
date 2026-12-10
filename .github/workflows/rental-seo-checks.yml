@@ -1,0 +1,61 @@
+name: Rental SEO release checks
+
+on:
+  pull_request:
+    paths:
+      - 'release/**'
+      - '.github/workflows/rental-seo-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-patches:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the proposed release package
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify both patches and the localized rental pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_root="$GITHUB_WORKSPACE"
+          test_source="$GITHUB_WORKSPACE/.release-check/website"
+          mkdir -p "$test_source"
+          git init --quiet "$test_source"
+          python3 "$release_root/release/prepare_ci_baseline.py" "$release_root/website/index.html" "$test_source/public"
+          cp -a "$test_source/public" "$GITHUB_WORKSPACE/.release-check/before"
+          git -C "$test_source" apply --reverse --check "$release_root/release/production-tosor-seo.patch"
+          git -C "$test_source" apply --reverse "$release_root/release/production-tosor-seo.patch"
+          expected_before="27607b710dd7a460748cc61a89727d1729b1a729"
+          test "$(git -C "$test_source" hash-object public/index.html)" = "$expected_before"
+          git -C "$test_source" apply --check "$release_root/release/production-tosor-seo.patch"
+          git -C "$test_source" apply "$release_root/release/production-tosor-seo.patch"
+          test "$(git -C "$test_source" hash-object public/index.html)" = "e186aaa75c9d86985feea9c91bb3dbd38026d708"
+          git -C "$test_source" apply --check "$release_root/release/production-rental-ru-en.patch"
+          git -C "$test_source" apply "$release_root/release/production-rental-ru-en.patch"
+          python3 "$release_root/release/validate_localized_rental.py" "$GITHUB_WORKSPACE/.release-check/before" "$test_source/public"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned browser test dependencies
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium webkit
+      - name: Check RU and EN in desktop and mobile browser viewports
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/rental-browser-evidence"
+          python -u release/rental-browser.test.py .release-check/website/public "$RUNNER_TEMP/rental-browser-evidence" 2>&1 | tee "$RUNNER_TEMP/rental-browser-evidence/browser-log.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rental-browser-evidence
+          path: ${{ runner.temp }}/rental-browser-evidence
+          if-no-files-found: warn
+          retention-days: 7
