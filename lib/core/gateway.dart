@@ -90,11 +90,11 @@ class ApiGateway implements Gateway {
     Json input = const {},
     String? token,
   ]) async {
-    // The route-specific RPC is intentionally absent from the legacy engine
-    // allowlist. Older servers must reject it rather than book without policy.
-    if (action != 'bookRoute') {
-      _requireClientAction(action);
+    // Never send unquoted booking writes to a live legacy endpoint.
+    if (action == 'book' || action == 'bookRoute') {
+      throw const TrailError('quoteUnavailable');
     }
+    _requireClientAction(action);
     final request = await _client
         .postUrl(endpoint)
         .timeout(const Duration(seconds: 12));

@@ -188,6 +188,31 @@ const words = <String, List<String>>{
     'Sign in to continue',
     'Улантуу үчүн кириңиз',
   ],
+  'quoteUnavailable': [
+    'Онлайн-бронирование пока недоступно',
+    'Online booking is not available yet',
+    'Онлайн брондоо азырынча жеткиликсиз',
+  ],
+  'quoteSelfOnly': [
+    'Подтверждение серверной цены пока доступно только для самостоятельной аренды без дополнительных услуг',
+    'Server pricing currently supports self-drive rental without extras only',
+    'Сервердик баа кошумча кызматсыз өз алдынча ижара үчүн гана жеткиликтүү',
+  ],
+  'quoteRecoveryRequired': [
+    'Сначала необходимо восстановить предыдущую заявку',
+    'Resolve the previous booking request first',
+    'Адегенде мурунку өтүнмөнү калыбына келтириңиз',
+  ],
+  'quoteEstimate': ['Предварительная стоимость', 'Estimate', 'Болжолдуу баа'],
+  'quoteConfirmTitle': ['Подтвердите стоимость', 'Confirm the price', 'Бааны ырастоо'],
+  'quoteConfirm': ['Подтвердить и отправить', 'Confirm and request', 'Ырастоо жана жөнөтүү'],
+  'quoteNotHold': [
+    'Это предложение не резервирует автомобиль. Наличие и срок предложения проверяются сервером при отправке.',
+    'This quote does not hold the vehicle. Availability and expiry are checked by the server on submission.',
+    'Бул сунуш унааны брондобойт. Жөнөтүүдө сервер жеткиликтүүлүктү жана мөөнөттү текшерет.',
+  ],
+  'quoteCancelled': ['Бронирование отменено', 'Booking cancelled', 'Брондоо жокко чыгарылды'],
+  'quoteResultSeen': ['Понятно', 'Understood', 'Түшүнүктүү'],
   'forbidden': ['Недостаточно прав', 'Access denied', 'Уруксат жок'],
   'notFound': ['Запись недоступна', 'Record unavailable', 'Жазуу жеткиликсиз'],
   'modeDisabled': [

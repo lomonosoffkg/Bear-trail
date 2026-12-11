@@ -60,6 +60,8 @@ class BookingRecoveryJournal {
     }
   }
 
+  Future<bool> hasUnresolved() => _exclusive(() async => await read(_key) != null);
+
   Future<BookingJson> submit(
     RentalQuote quote, {
     required int acceptedTotalMinor,

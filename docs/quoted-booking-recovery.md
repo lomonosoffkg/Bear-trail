@@ -38,3 +38,7 @@ original terms and amount; abandonment never cancels an existing booking.
 Any other response or error preserves the journal. Acknowledgement is
 still required before deleting the exact local record. UI integration,
 real session binding and native secure storage tests remain release gates.
+
+## Vehicle screen boundary
+
+The existing VehicleView now has an injectable quoted flow: an authenticated session-bound journal supplies the server quote, the user explicitly accepts the exact KGS minor-unit amount, then the same journal submits it. Legacy live book/bookRoute writes are blocked both at TrailStore and ApiGateway; demo booking and historical operations remain unchanged. Only self-drive without extras is supported by the current quoted contract. The real composition root deliberately supplies no factory: no live transport or customer identity verifier exists yet. Do not configure it before implementing recovery UI, session verification, authoritative extras/prices and real integration tests. A seen result can be acknowledged; dismissal leaves the journal intact. A pending record blocks generating another quote.

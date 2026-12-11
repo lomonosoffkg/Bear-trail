@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/engine.dart';
 import '../core/store.dart';
 import 'profile.dart';
+import 'quoted_booking_dialog.dart';
 import 'style.dart';
 
 class FleetView extends StatefulWidget {
@@ -495,15 +496,22 @@ class _VehicleViewState extends State<VehicleView> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Text(
-                        '${t('total')}  ${s.money(total)}',
+                        '${t(s.demo ? 'total' : 'quoteEstimate')}  ${s.money(total)}',
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
+                  if (!s.demo && !s.quotedBookingAvailable)
+                    Text(t('quoteUnavailable')),
+                  if (s.quotedBookingAvailable &&
+                      (option != 'self' || selected.isNotEmpty))
+                    Text(t('quoteSelfOnly')),
                   FilledButton(
-                    onPressed: range == null || option == null || s.busy
+                    onPressed: range == null || option == null || s.busy ||
+                        (!s.demo && (!s.quotedBookingAvailable ||
+                          option != 'self' || selected.isNotEmpty))
                         ? null
                         : () async {
                             if (routeId != null && !s.canOpenRoute(routeId)) {
@@ -514,6 +522,48 @@ class _VehicleViewState extends State<VehicleView> {
                                   !context.mounted) {
                                 return;
                               }
+                            }
+                            if (!s.demo) {
+                              final result = await s.requestQuotedRental(
+                                carId: widget.id,
+                                startDay: TrailEngine.dateKey(range.start),
+                                endDay: TrailEngine.dateKey(range.end),
+                                routeId: routeId,
+                                mode: option,
+                                extras: selected.map((entry) => entry.key as String).toList(),
+                                confirm: (quote) async {
+                                  if (!context.mounted) return false;
+                                  return showQuotedBookingConfirmation(
+                                    context, quote: quote, translate: t,
+                                  );
+                                },
+                              );
+                              if (!context.mounted) return;
+                              if (result == null) {
+                                if (s.error != null) notice(context, t(s.error!));
+                                return;
+                              }
+                              final seen = await showDialog<bool>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (dialogContext) => AlertDialog(
+                                  title: Text(t(result['status'] == 'cancelled'
+                                      ? 'quoteCancelled' : 'booked')),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                                      child: Text(t('quoteResultSeen')),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (seen == true) {
+                                final cleared = await s.acknowledgeQuotedBooking();
+                                if (!context.mounted) return;
+                                if (!cleared) notice(context, t(s.error ?? 'error'));
+                              }
+                              if (context.mounted) reload();
+                              return;
                             }
                             final ok = await s.mutate('book', {
                               'car': widget.id,

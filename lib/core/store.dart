@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'booking_recovery.dart';
+import 'quoted_booking.dart';
 import 'engine.dart';
 import 'gateway.dart';
 import 'words.dart';
@@ -17,12 +20,95 @@ class TrailStore extends ChangeNotifier {
     required this.prefs,
     FlutterSecureStorage? storage,
     this.visibility,
+    this.quotedBookingFactory,
   }) : storage = storage ?? const FlutterSecureStorage();
 
   final Gateway gateway;
   final SharedPreferencesAsync prefs;
   final FlutterSecureStorage storage;
   final VisibilitySession? visibility;
+  // Trusted composition root only. No production session adapter is configured.
+  final BookingRecoveryJournal Function(String accountId, String token)?
+      quotedBookingFactory;
+  ({String accountId, String token, BookingRecoveryJournal journal})?
+      _quotedSession;
+
+  bool get quotedBookingAvailable => !demo && quotedBookingFactory != null;
+
+  BookingRecoveryJournal _currentQuotedJournal() {
+    final id = user?['id'];
+    final token = _token;
+    final factory = quotedBookingFactory;
+    if (!quotedBookingAvailable || factory == null || token == null ||
+        id is! String || id.isEmpty || user?['role'] != 'client') {
+      throw const TrailError('quoteUnavailable');
+    }
+    final existing = _quotedSession;
+    if (existing != null && existing.accountId == id && existing.token == token) {
+      return existing.journal;
+    }
+    final journal = factory(id, token);
+    _quotedSession = (accountId: id, token: token, journal: journal);
+    return journal;
+  }
+
+  static String _newRentalId() {
+    final random = Random.secure();
+    final hex = List.generate(16, (_) => random.nextInt(256))
+        .map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return 'rental-$hex';
+  }
+
+  /// Quote and explicit confirmation are serialized with account changes.
+  /// Driver and extras are not yet in the authoritative pricing contract.
+  Future<BookingJson?> requestQuotedRental({
+    required String carId,
+    required String startDay,
+    required String endDay,
+    String? routeId,
+    required String mode,
+    required List<String> extras,
+    required Future<bool> Function(RentalQuote quote) confirm,
+  }) async {
+    BookingJson? result;
+    final ok = await _run(() async {
+      if (mode != 'self' || extras.isNotEmpty) {
+        throw const TrailError('quoteSelfOnly');
+      }
+      if (routeId != null && !canOpenRoute(routeId)) {
+        throw const TrailError('forbidden');
+      }
+      final journal = _currentQuotedJournal();
+      final session = _quotedSession!;
+      if (await journal.hasUnresolved()) {
+        throw const TrailError('quoteRecoveryRequired');
+      }
+      final quote = await journal.client.quote(RentalTerms(
+        id: _newRentalId(), carId: carId, startDay: startDay,
+        endDay: endDay, routeId: routeId,
+      ));
+      if (!await confirm(quote)) return;
+      if (_token != session.token || user?['id'] != session.accountId ||
+          user?['role'] != 'client' ||
+          (routeId != null && !canOpenRoute(routeId))) {
+        throw const TrailError('forbidden');
+      }
+      result = await journal.submit(quote,
+        acceptedTotalMinor: quote.totalMinor,
+        acceptedCurrency: quote.currency,
+      );
+    });
+    return ok ? result : null;
+  }
+
+  Future<bool> acknowledgeQuotedBooking() => _run(() async {
+    final session = _quotedSession;
+    if (session == null || session.token != _token ||
+        session.accountId != user?['id'] || user?['role'] != 'client') {
+      throw const TrailError('forbidden');
+    }
+    await session.journal.acknowledge();
+  });
   Timer? _visibilityTimer;
   Object? _visibilityRequest;
   List<String> _publishedRouteIds = const [];
@@ -165,6 +251,7 @@ class TrailStore extends ChangeNotifier {
     if (account != null && (account is! Map || account['role'] != 'client')) {
       final hadToken = _token != null;
       _token = null;
+      _quotedSession = null;
       state = null;
       if (hadToken) await storage.delete(key: _sessionKey);
       throw const TrailError('forbidden');
@@ -172,6 +259,7 @@ class TrailStore extends ChangeNotifier {
     state = next;
     if (user == null && _token != null) {
       _token = null;
+      _quotedSession = null;
       await storage.delete(key: _sessionKey);
     }
   }
@@ -261,6 +349,7 @@ class TrailStore extends ChangeNotifier {
       throw const TrailError('forbidden');
     }
     await storage.write(key: _sessionKey, value: token);
+    _quotedSession = null;
     _token = token;
     state = next;
   });
@@ -268,32 +357,20 @@ class TrailStore extends ChangeNotifier {
   Future<bool> logout() => _run(() async {
     await gateway.call('logout', {}, _token);
     _token = null;
+    _quotedSession = null;
     state = null;
     await storage.delete(key: _sessionKey);
     await _refresh();
   });
 
   Future<bool> mutate(String action, Json input, {String? routeId}) => _run(() async {
-    // Recheck after any authentication dialog and immediately before sending.
-    if (action == 'book' && routeId != null) {
-      if (!canOpenRoute(routeId)) {
-        throw const TrailError('forbidden');
-      }
-      if (!demo) {
-        final session = visibility;
-        if (session == null) {
-          throw const TrailError('forbidden');
-        }
-        // Never downgrade a route-linked request to ordinary rental.
-        // Legacy servers reject this action until the D1 guard is wired.
-        await gateway.call('bookRoute', {
-          ...input,
-          'routeId': routeId,
-          'platform': session.platform.name,
-        }, _token);
-        await _refresh();
-        return;
-      }
+    // No live write may fall back to the unquoted legacy booking API.
+    // Preserve access to historical orders and their cancellation.
+    if (action == 'book' && routeId != null && !canOpenRoute(routeId)) {
+      throw const TrailError('forbidden');
+    }
+    if (!demo && (action == 'book' || action == 'bookRoute')) {
+      throw const TrailError('quoteUnavailable');
     }
     await gateway.call(action, input, _token);
     await _refresh();

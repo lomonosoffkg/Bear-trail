@@ -264,7 +264,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  test('route-origin RPC retains ID and never falls back to book', () async {
+  test('unconfigured live rental never sends a legacy booking write', () async {
     final gateway = RecordingBookingGateway();
     final session = VisibilitySession(
       VisibilityPlatform.android,
@@ -285,26 +285,21 @@ void main() {
     };
     try {
       await store.resumeVisibility();
-      expect(
-        await store.mutate('book', {'car': '1'}, routeId: 'route1'),
-        isFalse,
-      );
-      expect(store.error, 'forbidden');
-      expect(gateway.actions, ['bookRoute']);
-      expect(gateway.inputs.single, {
-        'car': '1',
-        'routeId': 'route1',
-        'platform': 'android',
-      });
-      store.suspendVisibility();
-      expect(
-        await store.mutate('book', {'car': '1'}, routeId: 'route1'),
-        isFalse,
-      );
-      expect(gateway.actions, ['bookRoute']);
+      expect(store.quotedBookingAvailable, isFalse);
+      expect(await store.mutate('book', {'car': '1'}, routeId: 'route1'), isFalse);
+      expect(store.error, 'quoteUnavailable');
+      expect(await store.mutate('bookRoute', {'car': '1'}), isFalse);
+      expect(store.error, 'quoteUnavailable');
       expect(await store.mutate('book', {'car': '1'}), isFalse);
-      expect(gateway.actions, ['bookRoute', 'book']);
-      expect(gateway.inputs.last, {'car': '1'});
+      expect(store.error, 'quoteUnavailable');
+      expect(gateway.actions, isEmpty);
+      store.suspendVisibility();
+      expect(await store.mutate('book', {'car': '1'}, routeId: 'route1'), isFalse);
+      expect(store.error, 'forbidden');
+      expect(gateway.actions, isEmpty);
+      // Historical operations still reach the gateway.
+      await store.mutate('status', {'id': 'old'});
+      expect(gateway.actions, ['status']);
     } finally {
       store.dispose();
     }
