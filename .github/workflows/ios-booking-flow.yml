@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.38.9'
@@ -70,7 +72,9 @@ jobs:
           # Flutter 3.38.9 --timeout does not control test suite loading (12m).
           # Use the supported ignore flag; the 30-minute step and 60-minute
           # job limits still bound runtime. Keep all assertions unchanged.
-          flutter test integration_test/booking_flow_test.dart \
+          # The installed Runner stayed alive on a blank launch screen after Xcode
+          # completed. Trace the Flutter launch/VM-service handshake before Dart UI.
+          flutter --verbose test integration_test/booking_flow_test.dart \
             --device-id "$BT_BOOKING_UDID" \
             --no-pub --reporter expanded --ignore-timeouts \
             --dart-define=BEAR_CI_INTEGRATION=true \
@@ -94,6 +98,9 @@ jobs:
               'failure-install.txt': ['xcrun', 'simctl', 'get_app_container',
                                       udid, 'kg.beartrail.bearTrail', 'app'],
               'failure-processes.txt': ['ps', '-axo', 'pid,etime,comm'],
+              'failure-runner-log.txt': ['xcrun', 'simctl', 'spawn', udid,
+                                         'log', 'show', '--style', 'compact', '--last', '35m',
+                                         '--predicate', 'process == "Runner"'],
               'failure-screenshot.txt': ['xcrun', 'simctl', 'io', udid,
                                          'screenshot', str(root / 'failure.png')],
           }
@@ -104,7 +111,7 @@ jobs:
                   if name == 'failure-processes.txt':
                       output = '\n'.join(line for line in output.splitlines()
                                          if any(s in line for s in ('simctl', 'Runner', 'xcodebuild', 'dart')))
-                  (root / name).write_text(f'exit={result.returncode}\n' + output)
+                  (root / name).write_text(f'exit={result.returncode}\n' + output[-128000:])
               except subprocess.TimeoutExpired:
                   (root / name).write_text('diagnostic timed out\n')
           PY
