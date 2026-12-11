@@ -13,6 +13,8 @@ void main() {
   late List<String> actions;
   late bool loseReply;
   late bool failRead;
+  late BookingJson abandonReply;
+  late bool loseAbandonReply;
   late List<BookingJson> writes;
   late QuotedBookingClient client;
 
@@ -23,6 +25,8 @@ void main() {
     writes = [];
     loseReply = false;
     failRead = false;
+    abandonReply = {'id': terms.id, 'status': 'abandoned'};
+    loseAbandonReply = false;
     client = QuotedBookingClient((action, input) async {
       actions.add(action);
       if (action == 'quoteRental') {
@@ -37,6 +41,11 @@ void main() {
         expect(records.values.single, contains(terms.id));
         if (loseReply) throw StateError('lost_reply');
         return {'accepted': true};
+      }
+      if (action == 'abandonReservation') {
+        expect(input, {'id': terms.id});
+        if (loseAbandonReply) throw StateError('lost_reply');
+        return abandonReply;
       }
       expect(action, 'getReservation');
       expect(input, {'id': terms.id});
@@ -154,6 +163,74 @@ void main() {
     expect(writes, hasLength(2));
     expect(writes[1], writes[0]);
     expect(records.values.single, record);
+  });
+
+  test('explicit retirement survives restart and requires acknowledgement', () async {
+    final q = await client.quote(terms);
+    loseReply = true;
+    await expectLater(submit(journal(), q), throwsStateError);
+    final record = records.values.single;
+    final j = journal();
+    expect((await j.abandonUnresolved())['status'], 'abandoned');
+    expect(records.values.single, record);
+    await j.acknowledge();
+    expect(records, isEmpty);
+    expect(actions, ['quoteRental', 'reserveRental', 'abandonReservation']);
+  });
+
+  test('retirement of an existing booking reconciles and never cancels it', () async {
+    final q = await client.quote(terms);
+    loseReply = true;
+    await expectLater(submit(journal(), q), throwsStateError);
+    abandonReply = {'id': terms.id, 'status': 'reservation_exists'};
+    final j = journal();
+    final result = await j.abandonUnresolved();
+    expect(result['status'], 'cancelled');
+    expect(records, hasLength(1));
+    await j.acknowledge();
+    expect(records, isEmpty);
+    expect(actions, [
+      'quoteRental', 'reserveRental', 'abandonReservation', 'getReservation',
+    ]);
+  });
+
+  test('ambiguous retirement or failed reconciliation preserves the intent', () async {
+    final q = await client.quote(terms);
+    loseReply = true;
+    await expectLater(submit(journal(), q), throwsStateError);
+    final record = records.values.single;
+    final j = journal();
+    loseAbandonReply = true;
+    await expectLater(j.abandonUnresolved(), throwsStateError);
+    await expectLater(j.acknowledge(), throwsStateError);
+    expect(records.values.single, record);
+    loseAbandonReply = false;
+    abandonReply = {'id': terms.id, 'status': 'reservation_exists'};
+    failRead = true;
+    await expectLater(j.abandonUnresolved(), throwsStateError);
+    await expectLater(j.acknowledge(), throwsStateError);
+    expect(records.values.single, record);
+    expect(writes, hasLength(1));
+  });
+
+  test('invalid retirement response or missing intent never allows cleanup', () async {
+    final j = journal();
+    await expectLater(j.abandonUnresolved(), throwsStateError);
+    expect(actions, isEmpty);
+    final q = await client.quote(terms);
+    loseReply = true;
+    await expectLater(submit(j, q), throwsStateError);
+    final record = records.values.single;
+    for (final reply in <BookingJson>[
+      {'id': 'foreign', 'status': 'abandoned'},
+      {'id': terms.id, 'status': 'unknown'},
+      {'id': terms.id, 'status': 'abandoned', 'unexpected': true},
+    ]) {
+      abandonReply = reply;
+      await expectLater(j.abandonUnresolved(), throwsStateError);
+      await expectLater(j.acknowledge(), throwsStateError);
+      expect(records.values.single, record);
+    }
   });
 
   test('expired quote does not create a recovery record', () async {

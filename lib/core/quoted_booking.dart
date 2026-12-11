@@ -162,6 +162,29 @@ class QuotedBookingClient {
     return reconcile(terms, expectedTotalMinor: acceptedTotalMinor);
   }
 
+  /// Explicitly retire an unresolved quote without cancelling a reservation.
+  /// Only a validated server result proves retirement; a committed booking
+  /// must be reconciled against the original terms and price.
+  Future<BookingJson> abandon(
+    RentalTerms terms, {
+    required int expectedTotalMinor,
+  }) async {
+    if (expectedTotalMinor < 1 || expectedTotalMinor > 3000000000) {
+      throw StateError('invalid_reservation');
+    }
+    final result = await _send('abandonReservation', {'id': terms.id});
+    if (result.length != 2 || result['id'] != terms.id) {
+      throw StateError('invalid_abandonment');
+    }
+    if (result['status'] == 'abandoned') {
+      return Map<String, dynamic>.unmodifiable(result);
+    }
+    if (result['status'] == 'reservation_exists') {
+      return reconcile(terms, expectedTotalMinor: expectedTotalMinor);
+    }
+    throw StateError('invalid_abandonment');
+  }
+
   // Read only: after a timeout, use the original terms and accepted amount.
   // Never create a new key or silently retry a write.
   Future<BookingJson> reconcile(

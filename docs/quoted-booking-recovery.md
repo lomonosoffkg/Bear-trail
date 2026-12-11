@@ -14,8 +14,7 @@ cancelled as active. A storage failure blocks the write. Malformed or unresolved
 records remain intact for a future explicit recovery process.
 
 One in-process coordinator serializes access; cross-process locking, actual
-session binding, UI integration and a safe explicit resolution for a proven
-nonexistent reservation remain release gates. The existing demo and network
+session binding and UI integration remain release gates. The existing demo and network
 gateway are unchanged. No real session, remote database, customer or GPX data
 is used in these tests.
 
@@ -31,4 +30,11 @@ same original ID, terms and price, on the original session platform. It does
 not refresh a quote or use a new ID; the server alone checks expiry, current
 availability and replay. Any rejection or ambiguous result preserves the record.
 The future UI must not retry automatically or offer retry as proof of absence.
-Final nonexistence still needs an authoritative server-side finalization gate.
+Explicit abandonment now uses the server's abandonReservation command
+(contract at BearTrail-CI 8c52c7006cd8c382bc66d252d733853b249dafc3).
+Only an exact response with the original ID and status abandoned proves
+retirement. A reservation_exists result must be reconciled against the
+original terms and amount; abandonment never cancels an existing booking.
+Any other response or error preserves the journal. Acknowledgement is
+still required before deleting the exact local record. UI integration,
+real session binding and native secure storage tests remain release gates.

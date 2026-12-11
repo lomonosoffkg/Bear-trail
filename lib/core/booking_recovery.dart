@@ -147,6 +147,22 @@ class BookingRecoveryJournal {
     return result;
   });
 
+  /// Invoke only after explicit user consent to retire this unresolved intent.
+  /// A lost reply, malformed result or failed reconciliation preserves it.
+  /// Even a successful retirement remains until the user acknowledges it.
+  Future<BookingJson> abandonUnresolved() => _exclusive(() async {
+    _observed = null;
+    final record = await read(_key);
+    if (record == null) throw StateError('recovery_not_found');
+    final saved = _decode(record);
+    final result = await client.abandon(
+      saved.terms,
+      expectedTotalMinor: saved.totalMinor,
+    );
+    _observed = record;
+    return result;
+  });
+
   ({RentalTerms terms, int totalMinor}) _decode(String record) {
     final data = jsonDecode(record);
     if (data is! Map<String, dynamic> ||
@@ -169,7 +185,7 @@ class BookingRecoveryJournal {
     return (terms: terms, totalMinor: data['totalMinor'] as int);
   }
 
-  /// Call only after the user sees the reconciled result (including cancelled).
+  /// Call only after the user sees the reconciled or retired result.
   /// Crash before acknowledgement leaves the record available for recovery.
   Future<void> acknowledge() => _exclusive(() async {
     final record = await read(_key);
