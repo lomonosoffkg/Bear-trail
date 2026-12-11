@@ -42,3 +42,15 @@ real session binding and native secure storage tests remain release gates.
 ## Vehicle screen boundary
 
 The existing VehicleView now has an injectable quoted flow: an authenticated session-bound journal supplies the server quote, the user explicitly accepts the exact KGS minor-unit amount, then the same journal submits it. Legacy live book/bookRoute writes are blocked both at TrailStore and ApiGateway; demo booking and historical operations remain unchanged. Only self-drive without extras is supported by the current quoted contract. The real composition root deliberately supplies no factory: no live transport or customer identity verifier exists yet. Do not configure it before implementing recovery UI, session verification, authoritative extras/prices and real integration tests. A seen result can be acknowledged; dismissal leaves the journal intact. A pending record blocks generating another quote.
+
+## Orders recovery UI (fixture-only until authenticated transport exists)
+
+The Orders screen now opens a read-only inspection of the original protected
+intent, showing its dates and exact KGS amount. Check reads the server;
+retry and abandonment require separate explicit confirmation. A stale
+inspection (different stored record, account, environment or authenticated
+coordinator) cannot trigger a write or acknowledgement. A verified result
+remains in secure storage until acknowledged; closing the dialog preserves it.
+The composition root still does not supply a commercial transport. The new
+widget tests use synthetic sessions and in-memory storage; native secure
+storage and the real cross-client API remain separate release gates.

@@ -233,6 +233,49 @@ void main() {
     }
   });
 
+  test('inspection is read-only and cannot acknowledge an unobserved result', () async {
+    final q = await client.quote(terms);
+    loseReply = true;
+    await expectLater(submit(journal(), q), throwsStateError);
+    final record = records.values.single;
+    final restarted = journal();
+    final preview = (await restarted.inspect())!;
+    expect(preview.terms.toInput(), terms.toInput());
+    expect(preview.totalMinor, q.totalMinor);
+    expect(preview.currency, 'KGS');
+    await expectLater(restarted.acknowledge(expected: preview), throwsStateError);
+    expect(records.values.single, record);
+    expect(actions, ['quoteRental', 'reserveRental']);
+  });
+
+  test('stale or foreign recovery preview cannot read, retry, retire or clear', () async {
+    final q = await client.quote(terms);
+    loseReply = true;
+    await expectLater(submit(journal(), q), throwsStateError);
+    final record = records.values.single;
+    final j = journal();
+    final preview = (await j.inspect())!;
+    await expectLater(
+      journal(account: 'other').recover(expected: preview),
+      throwsStateError,
+    );
+    records[records.keys.single] = record.replaceFirst('3000000', '3000001');
+    await expectLater(j.recover(expected: preview), throwsStateError);
+    await expectLater(j.retryUnresolved(
+      acceptedTotalMinor: preview.totalMinor,
+      acceptedCurrency: preview.currency,
+      expected: preview,
+    ), throwsStateError);
+    await expectLater(j.abandonUnresolved(expected: preview), throwsStateError);
+    await expectLater(j.acknowledge(expected: preview), throwsStateError);
+    expect(actions, ['quoteRental', 'reserveRental']);
+    expect(records.values.single, isNot(record));
+    records[records.keys.single] = record;
+    expect((await j.abandonUnresolved(expected: preview))['status'], 'abandoned');
+    await j.acknowledge(expected: preview);
+    expect(records, isEmpty);
+  });
+
   test('expired quote does not create a recovery record', () async {
     final q = await client.quote(terms);
     currentTime = now.add(const Duration(minutes: 5));

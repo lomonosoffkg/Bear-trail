@@ -14,6 +14,17 @@ import 'gateway.dart';
 import 'words.dart';
 import 'visibility_session.dart';
 
+enum QuotedRecoveryAction { check, retry, abandon }
+
+/// An inspected intent can be used only with its original authenticated
+/// coordinator. A logout or new session invalidates the UI handle.
+class QuotedRecoveryView {
+  const QuotedRecoveryView._(this.intent, this._journal);
+
+  final BookingRecoveryIntent intent;
+  final BookingRecoveryJournal _journal;
+}
+
 class TrailStore extends ChangeNotifier {
   TrailStore({
     required this.gateway,
@@ -109,6 +120,76 @@ class TrailStore extends ChangeNotifier {
     }
     await session.journal.acknowledge();
   });
+  bool get quotedRecoveryAvailable =>
+      quotedBookingAvailable &&
+      _token != null &&
+      user?['role'] == 'client' &&
+      user?['id'] is String &&
+      (user!['id'] as String).isNotEmpty;
+
+  bool isCurrentQuotedRecovery(QuotedRecoveryView view) {
+    final session = _quotedSession;
+    return quotedRecoveryAvailable &&
+        session != null &&
+        identical(session.journal, view._journal) &&
+        session.token == _token &&
+        session.accountId == user?['id'];
+  }
+
+  Future<QuotedRecoveryView?> inspectQuotedRecovery() async {
+    QuotedRecoveryView? result;
+    final ok = await _run(() async {
+      final journal = _currentQuotedJournal();
+      final intent = await journal.inspect();
+      if (intent != null) {
+        final view = QuotedRecoveryView._(intent, journal);
+        if (!isCurrentQuotedRecovery(view)) {
+          throw const TrailError('forbidden');
+        }
+        result = view;
+      }
+    });
+    return ok ? result : null;
+  }
+
+  /// Retry/abandon require a separate explicit confirmation from the UI.
+  /// Check is read-only; none of the actions generates a replacement ID.
+  Future<BookingJson?> resolveQuotedRecovery(
+    QuotedRecoveryView view,
+    QuotedRecoveryAction action,
+  ) async {
+    BookingJson? result;
+    final ok = await _run(() async {
+      if (!isCurrentQuotedRecovery(view)) {
+        throw const TrailError('forbidden');
+      }
+      final intent = view.intent;
+      final journal = view._journal;
+      result = switch (action) {
+        QuotedRecoveryAction.check => await journal.recover(expected: intent),
+        QuotedRecoveryAction.retry => await journal.retryUnresolved(
+          acceptedTotalMinor: intent.totalMinor,
+          acceptedCurrency: intent.currency,
+          expected: intent,
+        ),
+        QuotedRecoveryAction.abandon =>
+          await journal.abandonUnresolved(expected: intent),
+      };
+      if (!isCurrentQuotedRecovery(view) || result == null) {
+        throw const TrailError('forbidden');
+      }
+    });
+    return ok ? result : null;
+  }
+
+  Future<bool> acknowledgeRecoveredBooking(QuotedRecoveryView view) =>
+      _run(() async {
+    if (!isCurrentQuotedRecovery(view)) {
+      throw const TrailError('forbidden');
+    }
+    await view._journal.acknowledge(expected: view.intent);
+  });
+
   Timer? _visibilityTimer;
   Object? _visibilityRequest;
   List<String> _publishedRouteIds = const [];

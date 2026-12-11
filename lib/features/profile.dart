@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/engine.dart';
 import '../core/store.dart';
 import 'style.dart';
+import 'booking_recovery_dialog.dart';
 
 Future<bool?> showAuth(BuildContext context, TrailStore store) =>
     showDialog<bool>(context: context, builder: (_) => _AuthDialog(store));
@@ -229,6 +230,16 @@ class OrdersView extends StatelessWidget {
           ),
         ] else if (orders.isEmpty)
           Text(t('empty'), style: const TextStyle(color: muted)),
+        if (store.quotedRecoveryAvailable) ...[
+          const SizedBox(height: 10),
+          OutlinedButton(
+            key: const Key('open-booking-recovery'),
+            onPressed: store.busy
+                ? null
+                : () => showBookingRecovery(context, store),
+            child: Text(t('quoteRecoveryOpen')),
+          ),
+        ],
         for (final order in orders.reversed)
           _OrderTile(store: store, order: order),
       ],

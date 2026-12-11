@@ -4,6 +4,23 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'quoted_booking.dart';
 
+/// A read-only snapshot for explicit recovery UI. It is bound to the exact
+/// stored record and account/environment scope, not just the amount.
+class BookingRecoveryIntent {
+  const BookingRecoveryIntent._(
+    this.terms,
+    this.totalMinor,
+    this._scopeKey,
+    this._record,
+  );
+
+  final RentalTerms terms;
+  final int totalMinor;
+  final String _scopeKey;
+  final String _record;
+  String get currency => 'KGS';
+}
+
 /// One coordinator per verified account and API environment. The transport
 /// must be bound to that same authenticated session, never a mutable global
 /// token. No credentials or personal GPX are persisted here.
@@ -62,6 +79,21 @@ class BookingRecoveryJournal {
 
   Future<bool> hasUnresolved() => _exclusive(() async => await read(_key) != null);
 
+  /// No network call, acknowledgement, or mutation of the saved record.
+  Future<BookingRecoveryIntent?> inspect() => _exclusive(() async {
+    final record = await read(_key);
+    if (record == null) return null;
+    final saved = _decode(record);
+    return BookingRecoveryIntent._(saved.terms, saved.totalMinor, _key, record);
+  });
+
+  void _checkExpected(BookingRecoveryIntent? expected, String? record) {
+    if (expected != null &&
+        (expected._scopeKey != _key || expected._record != record)) {
+      throw StateError('recovery_changed');
+    }
+  }
+
   Future<BookingJson> submit(
     RentalQuote quote, {
     required int acceptedTotalMinor,
@@ -113,9 +145,11 @@ class BookingRecoveryJournal {
 
   /// On restart, only read the original reservation. Missing/ambiguous
   /// responses preserve the record; never infer failure or retry a write.
-  Future<BookingJson?> recover() => _exclusive(() async {
+  Future<BookingJson?> recover({BookingRecoveryIntent? expected}) =>
+      _exclusive(() async {
     _observed = null;
     final record = await read(_key);
+    _checkExpected(expected, record);
     if (record == null) return null;
     final saved = _decode(record);
     final result = await client.reconcile(
@@ -132,9 +166,11 @@ class BookingRecoveryJournal {
   Future<BookingJson> retryUnresolved({
     required int acceptedTotalMinor,
     required String acceptedCurrency,
+    BookingRecoveryIntent? expected,
   }) => _exclusive(() async {
     _observed = null;
     final record = await read(_key);
+    _checkExpected(expected, record);
     if (record == null) throw StateError('recovery_not_found');
     final saved = _decode(record);
     if (saved.totalMinor != acceptedTotalMinor || acceptedCurrency != 'KGS') {
@@ -152,9 +188,11 @@ class BookingRecoveryJournal {
   /// Invoke only after explicit user consent to retire this unresolved intent.
   /// A lost reply, malformed result or failed reconciliation preserves it.
   /// Even a successful retirement remains until the user acknowledges it.
-  Future<BookingJson> abandonUnresolved() => _exclusive(() async {
+  Future<BookingJson> abandonUnresolved({BookingRecoveryIntent? expected}) =>
+      _exclusive(() async {
     _observed = null;
     final record = await read(_key);
+    _checkExpected(expected, record);
     if (record == null) throw StateError('recovery_not_found');
     final saved = _decode(record);
     final result = await client.abandon(
@@ -189,8 +227,10 @@ class BookingRecoveryJournal {
 
   /// Call only after the user sees the reconciled or retired result.
   /// Crash before acknowledgement leaves the record available for recovery.
-  Future<void> acknowledge() => _exclusive(() async {
+  Future<void> acknowledge({BookingRecoveryIntent? expected}) =>
+      _exclusive(() async {
     final record = await read(_key);
+    _checkExpected(expected, record);
     if (record == null || _observed == null || record != _observed) {
       throw StateError('recovery_not_observed');
     }
