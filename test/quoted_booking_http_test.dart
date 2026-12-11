@@ -123,7 +123,7 @@ void main() {
   test('rejects legacy and administrative commands and actor overrides', () async {
     final client = _Client(_Response([]));
     final http = transport(client);
-    for (final action in ['book', 'bookRoute', 'cancelReservation', 'admin']) {
+    for (final action in ['book', 'bookRoute', 'cancel', 'admin']) {
       await expectLater(http.call(action, input), throwsStateError);
     }
     await expectLater(http.call('getReservation', {...input, 'actorId': 'other'}),
@@ -131,6 +131,23 @@ void main() {
     await expectLater(http.call('getReservation', {'id': List.filled(4096, 'x').join()}),
         throwsStateError);
     expect(client.calls, 0);
+  });
+
+  test('cancellation sends only original ID, without actor override', () async {
+    final client = _Client(_Response([utf8.encode('{"cancelled":true}')]));
+    final http = transport(client);
+    await expectLater(
+      http.call('cancelReservation', {...input, 'actorId': 'other'}),
+      throwsStateError,
+    );
+    expect(client.calls, 0);
+    expect(await http.call('cancelReservation', input), {'cancelled': true});
+    expect(jsonDecode(utf8.decode(client.request.bytes)), {
+      'action': 'cancelReservation',
+      'input': input,
+    });
+    expect(client.calls, 1);
+    expect(client.closed, isTrue);
   });
 
   test('redirect and error statuses fail closed without retry or body leak', () async {

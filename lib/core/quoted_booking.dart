@@ -185,6 +185,35 @@ class QuotedBookingClient {
     throw StateError('invalid_abandonment');
   }
 
+  /// Cancel an existing reservation only after explicit user confirmation.
+  /// Validate the owned reservation and original accepted price before writing.
+  /// A lost response is ambiguous: callers must reconcile the same ID.
+  Future<BookingJson> cancel(
+    RentalTerms terms, {
+    required int expectedTotalMinor,
+  }) async {
+    if (expectedTotalMinor < 1 || expectedTotalMinor > 3000000000) {
+      throw StateError('invalid_reservation');
+    }
+    final existing = await reconcile(
+      terms,
+      expectedTotalMinor: expectedTotalMinor,
+    );
+    if (existing['status'] == 'cancelled') return existing;
+    final result = await _send('cancelReservation', {'id': terms.id});
+    if (result.length != 1 || result['cancelled'] != true) {
+      throw StateError('invalid_cancellation');
+    }
+    final confirmed = await reconcile(
+      terms,
+      expectedTotalMinor: expectedTotalMinor,
+    );
+    if (confirmed['status'] != 'cancelled') {
+      throw StateError('invalid_cancellation');
+    }
+    return confirmed;
+  }
+
   // Read only: after a timeout, use the original terms and accepted amount.
   // Never create a new key or silently retry a write.
   Future<BookingJson> reconcile(

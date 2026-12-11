@@ -124,6 +124,100 @@ void main() {
     );
   });
 
+  test('cancel validates original reservation before and after write', () async {
+    final t = terms('synthetic-route');
+    final actions = <String>[];
+    var cancelled = false;
+    final client = QuotedBookingClient((action, input) async {
+      actions.add(action);
+      expect(input, {'id': t.id});
+      if (action == 'cancelReservation') {
+        cancelled = true;
+        return {'cancelled': true};
+      }
+      return reservation(t, cancelled ? 'cancelled' : 'pending');
+    });
+    final result = await client.cancel(t, expectedTotalMinor: 3000000);
+    expect(result['status'], 'cancelled');
+    expect(actions, [
+      'getReservation',
+      'cancelReservation',
+      'getReservation',
+    ]);
+    actions.clear();
+    expect(
+      (await client.cancel(t, expectedTotalMinor: 3000000))['status'],
+      'cancelled',
+    );
+    expect(actions, ['getReservation']);
+  });
+
+  test('cancel rejects mismatched terms or invalid price before writing', () async {
+    final t = terms();
+    final actions = <String>[];
+    final client = QuotedBookingClient((action, input) async {
+      actions.add(action);
+      return {...reservation(t), 'carId': 'other-car'};
+    });
+    await expectLater(
+      client.cancel(t, expectedTotalMinor: 0),
+      throwsStateError,
+    );
+    expect(actions, isEmpty);
+    await expectLater(
+      client.cancel(t, expectedTotalMinor: 3000000),
+      throwsStateError,
+    );
+    expect(actions, ['getReservation']);
+  });
+
+  test('lost cancellation response requires read-only reconciliation', () async {
+    final t = terms();
+    final actions = <String>[];
+    var cancelled = false;
+    final client = QuotedBookingClient((action, input) async {
+      actions.add(action);
+      if (action == 'cancelReservation') {
+        cancelled = true;
+        throw StateError('lost response');
+      }
+      return reservation(t, cancelled ? 'cancelled' : 'pending');
+    });
+    await expectLater(
+      client.cancel(t, expectedTotalMinor: 3000000),
+      throwsStateError,
+    );
+    expect(actions, ['getReservation', 'cancelReservation']);
+    final result = await client.reconcile(t, expectedTotalMinor: 3000000);
+    expect(result['status'], 'cancelled');
+    expect(actions, ['getReservation', 'cancelReservation', 'getReservation']);
+  });
+
+  test('cancel rejects malformed ack and unconfirmed cancellation', () async {
+    final t = terms();
+    for (final ack in <BookingJson>[
+      {'cancelled': false},
+      {'cancelled': true, 'extra': true},
+      {'cancelled': true},
+    ]) {
+      final actions = <String>[];
+      final client = QuotedBookingClient((action, input) async {
+        actions.add(action);
+        if (action == 'cancelReservation') return ack;
+        return reservation(t);
+      });
+      await expectLater(
+        client.cancel(t, expectedTotalMinor: 3000000),
+        throwsStateError,
+      );
+      expect(actions, [
+        'getReservation',
+        'cancelReservation',
+        if (ack.length == 1 && ack['cancelled'] == true) 'getReservation',
+      ]);
+    }
+  });
+
   test('invalid calendar date rejected locally', () {
     expect(() => RentalTerms(
       id: 'synthetic-1', carId: 'synthetic-car',

@@ -9,8 +9,11 @@ Matches BearTrail-CI's in-process fixture on commit
 - 4 KiB request, 64 KiB response and 20 s total exchange bounds.
 - All HTTP errors, malformed responses and transport exceptions remain
   ambiguous; the recovery journal must retain an unresolved write.
-- Cancellation of an existing reservation remains separate and is not wired
-  through this adapter.
+- Explicit cancellation of an existing reservation is allowed via the new
+  contract, separate from abandonment. The client verifies original terms and
+  price before sending cancelReservation, then reconciles the cancelled row.
+  An already cancelled row requires no write; ambiguous errors require a
+  status check, not an automatic retry. UI and session wiring remain pending.
 
 The transport is deliberately not instantiated in main.dart. Real session
 issuance, verification/revocation, server-side platform binding, separate
