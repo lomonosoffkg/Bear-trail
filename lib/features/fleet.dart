@@ -540,7 +540,9 @@ class _VehicleViewState extends State<VehicleView> {
                               );
                               if (!context.mounted) return;
                               if (result == null) {
-                                if (s.error != null) notice(context, t(s.error!));
+                                if (s.error != null) {
+                                  notice(context, t(s.error!));
+                                }
                                 return;
                               }
                               final seen = await showDialog<bool>(
@@ -560,7 +562,9 @@ class _VehicleViewState extends State<VehicleView> {
                               if (seen == true) {
                                 final cleared = await s.acknowledgeQuotedBooking();
                                 if (!context.mounted) return;
-                                if (!cleared) notice(context, t(s.error ?? 'error'));
+                                if (!cleared) {
+                                  notice(context, t(s.error ?? 'error'));
+                                }
                               }
                               if (context.mounted) reload();
                               return;
