@@ -65,10 +65,11 @@ class BookingRecoveryJournal {
     required int acceptedTotalMinor,
     required String acceptedCurrency,
   }) => _exclusive(() async {
-    if (acceptedTotalMinor != quote.totalMinor ||
-        acceptedCurrency != quote.currency) {
-      throw StateError('quote_required');
-    }
+    client.validateAcceptance(
+      quote,
+      acceptedTotalMinor: acceptedTotalMinor,
+      acceptedCurrency: acceptedCurrency,
+    );
     // An unresolved attempt must never be replaced by a fresh request ID.
     if (await read(_key) != null) throw StateError('recovery_required');
     _observed = null;
@@ -78,8 +79,27 @@ class BookingRecoveryJournal {
       'totalMinor': acceptedTotalMinor,
       'currency': acceptedCurrency,
     });
+    // The storage read above may have taken long enough to expire the quote.
+    // Do not persist a new unresolved intent when no write can be attempted.
+    client.validateAcceptance(
+      quote,
+      acceptedTotalMinor: acceptedTotalMinor,
+      acceptedCurrency: acceptedCurrency,
+    );
     // If protected storage is unavailable, do not send the reservation.
     await write(_key, record);
+    // Expiry during persistence is also a provable local rejection: no
+    // reservation call has started. Do not catch errors from reserve itself.
+    try {
+      client.validateAcceptance(
+        quote,
+        acceptedTotalMinor: acceptedTotalMinor,
+        acceptedCurrency: acceptedCurrency,
+      );
+    } on StateError {
+      if (await read(_key) == record) await remove(_key);
+      rethrow;
+    }
     final result = await client.reserve(
       quote,
       acceptedTotalMinor: acceptedTotalMinor,

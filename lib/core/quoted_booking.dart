@@ -92,6 +92,19 @@ class QuotedBookingClient {
     return RentalQuote._(terms, total, expiry);
   }
 
+  // Local preflight only; the server still makes the authoritative decision.
+  void validateAcceptance(
+    RentalQuote quote, {
+    required int acceptedTotalMinor,
+    required String acceptedCurrency,
+  }) {
+    if (acceptedTotalMinor != quote.totalMinor ||
+        acceptedCurrency != quote.currency ||
+        quote.expiresAt <= _now) {
+      throw StateError('quote_required');
+    }
+  }
+
   // Invoke only after the user explicitly accepts the displayed KGS amount.
   // A successful write is not proof of an active reservation: a replay may
   // return cancelled. Always reconcile; propagate ambiguous failures to caller.
@@ -100,11 +113,11 @@ class QuotedBookingClient {
     required int acceptedTotalMinor,
     required String acceptedCurrency,
   }) async {
-    if (acceptedTotalMinor != quote.totalMinor ||
-        acceptedCurrency != quote.currency ||
-        quote.expiresAt <= _now) {
-      throw StateError('quote_required');
-    }
+    validateAcceptance(
+      quote,
+      acceptedTotalMinor: acceptedTotalMinor,
+      acceptedCurrency: acceptedCurrency,
+    );
     final terms = quote.terms;
     final result = await _send(
       terms.routeId == null ? 'reserveRental' : 'reserveRouteRental',

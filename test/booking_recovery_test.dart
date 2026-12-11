@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   final now = DateTime.utc(2026, 12, 11);
+  late DateTime currentTime;
   final terms = RentalTerms(
     id: 'synthetic-request', carId: 'synthetic-car',
     startDay: '2027-02-20', endDay: '2027-02-23',
@@ -15,6 +16,7 @@ void main() {
   late QuotedBookingClient client;
 
   setUp(() {
+    currentTime = now;
     records = {};
     actions = [];
     loseReply = false;
@@ -40,21 +42,35 @@ void main() {
         ...terms.toInput(), 'currency': 'KGS', 'totalMinor': 3000000,
         'status': 'cancelled',
       };
-    }, clock: () => now);
+    }, clock: () => currentTime);
   });
 
   BookingRecoveryJournal journal({
     String account = 'synthetic-account',
     String environment = 'fixture',
     bool failWrite = false,
+    bool expireDuringRead = false,
+    bool expireDuringWrite = false,
+    bool failRemove = false,
   }) => BookingRecoveryJournal(
     client: client, accountId: account, environment: environment,
-    read: (key) async => records[key],
+    read: (key) async {
+      if (expireDuringRead) {
+        currentTime = now.add(const Duration(minutes: 5));
+      }
+      return records[key];
+    },
     write: (key, value) async {
       if (failWrite) throw StateError('storage_unavailable');
       records[key] = value;
+      if (expireDuringWrite) {
+        currentTime = now.add(const Duration(minutes: 5));
+      }
     },
-    remove: (key) async { records.remove(key); },
+    remove: (key) async {
+      if (failRemove) throw StateError('storage_unavailable');
+      records.remove(key);
+    },
   );
 
   Future<BookingJson> submit(BookingRecoveryJournal j, RentalQuote q) =>
@@ -79,6 +95,44 @@ void main() {
     expect(actions, [
       'quoteRental', 'reserveRental', 'getReservation', 'getReservation',
     ]);
+  });
+
+  test('expired quote does not create a recovery record', () async {
+    final q = await client.quote(terms);
+    currentTime = now.add(const Duration(minutes: 5));
+    await expectLater(submit(journal(), q), throwsStateError);
+    expect(records, isEmpty);
+    expect(actions, ['quoteRental']);
+  });
+
+  test('expiry during storage read prevents persistence', () async {
+    final q = await client.quote(terms);
+    await expectLater(
+      submit(journal(expireDuringRead: true), q),
+      throwsStateError,
+    );
+    expect(records, isEmpty);
+    expect(actions, ['quoteRental']);
+  });
+
+  test('expiry during storage write clears only unsent intent', () async {
+    final q = await client.quote(terms);
+    await expectLater(
+      submit(journal(expireDuringWrite: true), q),
+      throwsStateError,
+    );
+    expect(records, isEmpty);
+    expect(actions, ['quoteRental']);
+  });
+
+  test('failed cleanup of unsent intent stays fail closed', () async {
+    final q = await client.quote(terms);
+    await expectLater(
+      submit(journal(expireDuringWrite: true, failRemove: true), q),
+      throwsStateError,
+    );
+    expect(records, hasLength(1));
+    expect(actions, ['quoteRental']);
   });
 
   test('protected storage failure prevents reservation write', () async {

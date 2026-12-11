@@ -18,3 +18,9 @@ session binding, UI integration and a safe explicit resolution for a proven
 nonexistent reservation remain release gates. The existing demo and network
 gateway are unchanged. No real session, remote database, customer or GPX data
 is used in these tests.
+
+Local acceptance is checked before reading, immediately before persisting,
+and immediately after persisting. If expiry occurs during persistence, the
+coordinator may remove only its own unchanged record before invoking reserve;
+if cleanup fails it remains fail-closed. No error from an invoked reservation
+is treated as proof of nonexistence. The server still checks expiry and price.
