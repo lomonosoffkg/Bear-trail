@@ -118,7 +118,38 @@ class QuotedBookingClient {
       acceptedTotalMinor: acceptedTotalMinor,
       acceptedCurrency: acceptedCurrency,
     );
-    final terms = quote.terms;
+    return _writeAccepted(
+      quote.terms,
+      acceptedTotalMinor: acceptedTotalMinor,
+      acceptedCurrency: acceptedCurrency,
+    );
+  }
+
+  /// Explicit replay of a previously accepted, durably journaled request.
+  /// Only the server can decide whether an expired quote was already booked.
+  /// Do not call on a fresh intent or generate a replacement ID.
+  Future<BookingJson> retryAccepted(
+    RentalTerms terms, {
+    required int acceptedTotalMinor,
+    required String acceptedCurrency,
+  }) async {
+    if (acceptedTotalMinor < 1 ||
+        acceptedTotalMinor > 3000000000 ||
+        acceptedCurrency != 'KGS') {
+      throw StateError('quote_required');
+    }
+    return _writeAccepted(
+      terms,
+      acceptedTotalMinor: acceptedTotalMinor,
+      acceptedCurrency: acceptedCurrency,
+    );
+  }
+
+  Future<BookingJson> _writeAccepted(
+    RentalTerms terms, {
+    required int acceptedTotalMinor,
+    required String acceptedCurrency,
+  }) async {
     final result = await _send(
       terms.routeId == null ? 'reserveRental' : 'reserveRouteRental',
       {
@@ -128,7 +159,7 @@ class QuotedBookingClient {
       },
     );
     if (result['accepted'] != true) throw StateError('invalid_reservation');
-    return reconcile(terms, expectedTotalMinor: quote.totalMinor);
+    return reconcile(terms, expectedTotalMinor: acceptedTotalMinor);
   }
 
   // Read only: after a timeout, use the original terms and accepted amount.

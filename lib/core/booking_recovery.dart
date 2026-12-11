@@ -115,6 +115,39 @@ class BookingRecoveryJournal {
     _observed = null;
     final record = await read(_key);
     if (record == null) return null;
+    final saved = _decode(record);
+    final result = await client.reconcile(
+      saved.terms,
+      expectedTotalMinor: saved.totalMinor,
+    );
+    _observed = record;
+    return result;
+  });
+
+  /// Only on explicit user confirmation of the original stored amount.
+  /// The bound session must retain the original platform for a write replay.
+  /// A rejection or lost reply is not proof that the reservation is absent.
+  Future<BookingJson> retryUnresolved({
+    required int acceptedTotalMinor,
+    required String acceptedCurrency,
+  }) => _exclusive(() async {
+    _observed = null;
+    final record = await read(_key);
+    if (record == null) throw StateError('recovery_not_found');
+    final saved = _decode(record);
+    if (saved.totalMinor != acceptedTotalMinor || acceptedCurrency != 'KGS') {
+      throw StateError('quote_required');
+    }
+    final result = await client.retryAccepted(
+      saved.terms,
+      acceptedTotalMinor: acceptedTotalMinor,
+      acceptedCurrency: acceptedCurrency,
+    );
+    _observed = record;
+    return result;
+  });
+
+  ({RentalTerms terms, int totalMinor}) _decode(String record) {
     final data = jsonDecode(record);
     if (data is! Map<String, dynamic> ||
         data['version'] != 1 ||
@@ -133,13 +166,8 @@ class BookingRecoveryJournal {
       endDay: input['endDay'] as String,
       routeId: input['routeId'] as String?,
     );
-    final result = await client.reconcile(
-      terms,
-      expectedTotalMinor: data['totalMinor'] as int,
-    );
-    _observed = record;
-    return result;
-  });
+    return (terms: terms, totalMinor: data['totalMinor'] as int);
+  }
 
   /// Call only after the user sees the reconciled result (including cancelled).
   /// Crash before acknowledgement leaves the record available for recovery.

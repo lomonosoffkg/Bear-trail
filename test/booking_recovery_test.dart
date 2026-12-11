@@ -13,12 +13,14 @@ void main() {
   late List<String> actions;
   late bool loseReply;
   late bool failRead;
+  late List<BookingJson> writes;
   late QuotedBookingClient client;
 
   setUp(() {
     currentTime = now;
     records = {};
     actions = [];
+    writes = [];
     loseReply = false;
     failRead = false;
     client = QuotedBookingClient((action, input) async {
@@ -31,6 +33,7 @@ void main() {
         };
       }
       if (action == 'reserveRental') {
+        writes.add(Map<String, dynamic>.of(input));
         expect(records.values.single, contains(terms.id));
         if (loseReply) throw StateError('lost_reply');
         return {'accepted': true};
@@ -95,6 +98,62 @@ void main() {
     expect(actions, [
       'quoteRental', 'reserveRental', 'getReservation', 'getReservation',
     ]);
+  });
+
+  test('explicit retry after restart sends only original accepted input', () async {
+    final q = await client.quote(terms);
+    loseReply = true;
+    await expectLater(submit(journal(), q), throwsStateError);
+    final record = records.values.single;
+    final restarted = journal();
+    // A local expiry must not prevent server reconciliation of a replay.
+    currentTime = now.add(const Duration(minutes: 6));
+    loseReply = false;
+    final result = await restarted.retryUnresolved(
+      acceptedTotalMinor: q.totalMinor,
+      acceptedCurrency: q.currency,
+    );
+    expect(result['status'], 'cancelled');
+    expect(writes, hasLength(2));
+    expect(writes[1], writes[0]);
+    expect(records.values.single, record);
+    await restarted.acknowledge();
+    expect(records, isEmpty);
+    expect(actions, ['quoteRental', 'reserveRental', 'reserveRental', 'getReservation']);
+  });
+
+  test('retry requires an existing record and original price and currency', () async {
+    final q = await client.quote(terms);
+    final j = journal();
+    await expectLater(j.retryUnresolved(
+      acceptedTotalMinor: q.totalMinor, acceptedCurrency: q.currency,
+    ), throwsStateError);
+    loseReply = true;
+    await expectLater(submit(j, q), throwsStateError);
+    final record = records.values.single;
+    await expectLater(j.retryUnresolved(
+      acceptedTotalMinor: q.totalMinor + 1, acceptedCurrency: q.currency,
+    ), throwsStateError);
+    await expectLater(j.retryUnresolved(
+      acceptedTotalMinor: q.totalMinor, acceptedCurrency: 'USD',
+    ), throwsStateError);
+    expect(writes, hasLength(1));
+    expect(records.values.single, record);
+  });
+
+  test('ambiguous explicit retry never clears or replaces the record', () async {
+    final q = await client.quote(terms);
+    loseReply = true;
+    await expectLater(submit(journal(), q), throwsStateError);
+    final record = records.values.single;
+    final j = journal();
+    await expectLater(j.retryUnresolved(
+      acceptedTotalMinor: q.totalMinor, acceptedCurrency: q.currency,
+    ), throwsStateError);
+    await expectLater(j.acknowledge(), throwsStateError);
+    expect(writes, hasLength(2));
+    expect(writes[1], writes[0]);
+    expect(records.values.single, record);
   });
 
   test('expired quote does not create a recovery record', () async {

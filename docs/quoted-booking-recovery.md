@@ -24,3 +24,11 @@ and immediately after persisting. If expiry occurs during persistence, the
 coordinator may remove only its own unchanged record before invoking reserve;
 if cleanup fails it remains fail-closed. No error from an invoked reservation
 is treated as proof of nonexistence. The server still checks expiry and price.
+
+Explicit retry is separate from read-only startup recovery. After the user
+reconfirms the original stored KGS amount, retryUnresolved may send only the
+same original ID, terms and price, on the original session platform. It does
+not refresh a quote or use a new ID; the server alone checks expiry, current
+availability and replay. Any rejection or ambiguous result preserves the record.
+The future UI must not retry automatically or offer retry as proof of absence.
+Final nonexistence still needs an authoritative server-side finalization gate.
