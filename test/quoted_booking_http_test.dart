@@ -45,7 +45,7 @@ class _Request implements HttpClientRequest {
   _Request(this.response);
   final _Response response;
   @override
-  final headers = _Headers();
+  final _Headers headers = _Headers();
   @override
   bool followRedirects = true;
   @override
