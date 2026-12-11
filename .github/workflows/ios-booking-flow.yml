@@ -9,6 +9,7 @@ on:
       - 'assets/**'
       - 'pubspec.*'
       - '.github/workflows/ios-booking-flow.yml'
+      - '.github/patches/flutter-3.38.9-ios-log-ready.patch'
   workflow_dispatch:
 
 permissions:
@@ -29,7 +30,33 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.38.9'
-          cache: true
+          # This job patches only its disposable Flutter SDK. Never cache it.
+          cache: false
+      - name: Backport upstream Flutter iOS log readiness fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${FLUTTER_ROOT:?Flutter action did not set FLUTTER_ROOT}"
+          source="$sdk/packages/flutter_tools/lib/src/ios/simulators.dart"
+          # flutter/flutter#181771, fixed by #193142 (c3ed85ef987759ee54a6bce275490cde2a238dc1).
+          # Adapted only to the older 3.38.9 source layout; no app changes.
+          test "$(git hash-object "$source")" = "3de57fe78fa83e7fadc8a6d891a787f55227d386"
+          patch="$GITHUB_WORKSPACE/.github/patches/flutter-3.38.9-ios-log-ready.patch"
+          git -C "$sdk" apply --check "$patch"
+          git -C "$sdk" apply "$patch"
+          git -C "$sdk" diff --check -- packages/flutter_tools/lib/src/ios/simulators.dart
+          # Flutter 3.38.9 shared.sh keys its tool snapshot on SDK HEAD, not
+          # source changes. Move the stock snapshot aside to force recompilation.
+          mkdir -p "$RUNNER_TEMP/flutter-stock-tool"
+          for file in flutter_tools.snapshot flutter_tools.stamp; do
+            if [ -f "$sdk/bin/cache/$file" ]; then
+              mv "$sdk/bin/cache/$file" "$RUNNER_TEMP/flutter-stock-tool/$file"
+            fi
+          done
+          flutter --version
+          test -s "$sdk/bin/cache/flutter_tools.snapshot"
+          test -s "$sdk/bin/cache/flutter_tools.stamp"
+          echo "BT_FLUTTER_IOS_LOG_READY_BACKPORT_APPLIED"
       - run: flutter pub get --enforce-lockfile
       - run: dart format --output=none --set-exit-if-changed integration_test
       - run: flutter analyze --no-pub integration_test
