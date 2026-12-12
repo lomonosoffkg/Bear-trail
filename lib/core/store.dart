@@ -91,6 +91,21 @@ class TrailStore extends ChangeNotifier {
     return page;
   }
 
+  /// A controller is tied to both the login and the selected UI lifetime.
+  BookingHistoryCancellation historyCancellation(
+    Object session, BookingJson selected, {required bool Function() isActive}
+  ) {
+    final bound = _historySession;
+    final factory = bookingHistoryTransportFactory;
+    bool current() => identical(bookingHistorySession, session) && isActive();
+    if (bound == null || factory == null || !current()) {
+      throw StateError('stale_booking_session');
+    }
+    return BookingHistoryCancellation(
+      factory(bound.accountId, bound.token), selected: selected, isCurrent: current,
+    );
+  }
+
   bool get quotedBookingAvailable => !demo && quotedBookingFactory != null;
 
   BookingRecoveryJournal _currentQuotedJournal() {

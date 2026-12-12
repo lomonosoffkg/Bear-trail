@@ -23,3 +23,7 @@ Clear the in-memory account, history generation and quoted recovery session imme
 ## Selected reservation cancellation (isolated controller)
 
 A selected history row can be inspected using the same authenticated booking transport. The controller checks the immutable row fields against the selected record, consumes explicit cancellation authorization before any write, rechecks the reservation and the login before each request, and reconciles after cancellation. A lost response requires a new explicit read, never automatic retry. Concurrent operations are rejected. The session callback must remain false forever after logout. Four synthetic tests cover the normal flow, lost reply, logout during preflight, and mismatched responses. This controller is not yet wired to the mobile screen or production identity.
+
+## Selected cancellation presentation (not deployed)
+
+The history panel selects one pending reservation at a time, checks status explicitly, and displays a separate confirmation control. A failed response consumes the confirmation and requires another read; no automatic write occurs. Page navigation and other selections are blocked during selection, and widget disposal or logout invalidates the controller. The synthetic widget test exercises a committed cancellation with a lost reply and read-only reconciliation. The production transport remains unconfigured.

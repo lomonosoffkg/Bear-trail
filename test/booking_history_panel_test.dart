@@ -57,6 +57,56 @@ Future<void> login(TrailStore store) async {
 }
 
 void main() {
+  testWidgets('history cancellation requires explicit confirmation and reconciles lost reply',
+      (tester) async {
+    final actions = <String>[];
+    var cancelled = false;
+    final store = fixture((action, input) async {
+      actions.add(action);
+      final record = {...row(0), if (cancelled) ...{
+        'status': 'cancelled', 'cancelledAt': 1800000000000,
+      }};
+      if (action == 'listReservations') {
+        return {'rows': [record], 'nextCursor': null};
+      }
+      expect(input, {'id': 'fixture-00'});
+      if (action == 'getReservation') return record;
+      if (action == 'cancelReservation') {
+        cancelled = true;
+        throw StateError('synthetic_lost_reply');
+      }
+      throw StateError('unexpected_fixture_call');
+    });
+    addTearDown(store.dispose);
+    await login(store);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: BookingHistoryPanel(store: store),
+    ))));
+    Future<void> tap(String key) async {
+      final control = find.byKey(Key(key));
+      await tester.ensureVisible(control);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+    await tap('history-load');
+    await tap('history-select-fixture-00');
+    expect(actions, ['listReservations']);
+    expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
+    await tap('history-inspect');
+    expect(actions, ['listReservations', 'getReservation']);
+    await tap('history-confirm-cancel');
+    expect(actions, ['listReservations', 'getReservation', 'getReservation',
+      'cancelReservation']);
+    expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
+    await tap('history-inspect');
+    expect(actions.last, 'getReservation');
+    expect(actions.where((action) => action == 'cancelReservation').length, 1);
+    expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
+    await tap('history-close-selection');
+    expect(find.byKey(const Key('history-select-fixture-00')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('failed remote logout does not restore local session',
       (tester) async {
     final remote = Completer<void>();
