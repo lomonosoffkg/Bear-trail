@@ -19,3 +19,7 @@ The Orders screen includes a read-only history panel, loaded explicitly only whe
 ## Local logout on connection failure
 
 Clear the in-memory account, history generation and quoted recovery session immediately, then delete the saved token before requesting remote logout. A failed remote logout is reported as an error and cannot restore the local session. This does not prove server-side revocation; production session expiry/revocation still needs separate verification. A secure-storage deletion failure also remains an error and must not be presented as a successful logout. The regression uses synthetic credentials and a failed remote reply.
+
+## Selected reservation cancellation (isolated controller)
+
+A selected history row can be inspected using the same authenticated booking transport. The controller checks the immutable row fields against the selected record, consumes explicit cancellation authorization before any write, rechecks the reservation and the login before each request, and reconciles after cancellation. A lost response requires a new explicit read, never automatic retry. Concurrent operations are rejected. The session callback must remain false forever after logout. Four synthetic tests cover the normal flow, lost reply, logout during preflight, and mismatched responses. This controller is not yet wired to the mobile screen or production identity.

@@ -97,3 +97,99 @@ class BookingHistoryClient {
     });
   }
 }
+
+/// One selected history row, bound permanently to its original login.
+/// An uncertain cancellation consumes the confirmation; only a new explicit
+/// read can enable another attempt. No automatic write or legacy fallback.
+class BookingHistoryCancellation {
+  BookingHistoryCancellation(
+    this._send, {
+    required BookingJson selected,
+    required bool Function() isCurrent,
+  }) : _selected = Map<String, dynamic>.unmodifiable(selected),
+       _isCurrent = isCurrent {
+    if (!BookingHistoryClient._exact(_selected, BookingHistoryClient._keys) ||
+        !BookingHistoryClient._id(_selected['id']) ||
+        !BookingHistoryClient._amount(_selected['totalMinor']) ||
+        _selected['currency'] != 'KGS') {
+      throw StateError('invalid_history_selection');
+    }
+  }
+
+  final BookingTransport _send;
+  final BookingJson _selected;
+  final bool Function() _isCurrent;
+  bool _busy = false;
+  bool _verifiedPending = false;
+
+  bool get canCancel => _isCurrent() && !_busy && _verifiedPending;
+
+  void _requireCurrent() {
+    if (!_isCurrent()) throw StateError('stale_booking_session');
+  }
+
+  Future<BookingJson> _call(String action) async {
+    _requireCurrent();
+    final result = await _send(action, {'id': _selected['id']});
+    _requireCurrent();
+    return result;
+  }
+
+  Future<BookingJson> _read() async {
+    final row = await _call('getReservation');
+    if (!BookingHistoryClient._exact(row, BookingHistoryClient._keys)) {
+      throw StateError('invalid_history_response');
+    }
+    for (final key in BookingHistoryClient._keys) {
+      if (key != 'status' && key != 'cancelledAt' &&
+          row[key] != _selected[key]) {
+        throw StateError('invalid_history_response');
+      }
+    }
+    final status = row['status'];
+    final time = row['cancelledAt'];
+    if (status == 'pending' ? time != null :
+        status != 'cancelled' || time is! int || time < 0) {
+      throw StateError('invalid_history_response');
+    }
+    return Map<String, dynamic>.unmodifiable(row);
+  }
+
+  Future<BookingJson> inspect() async {
+    _requireCurrent();
+    if (_busy) throw StateError('booking_operation_busy');
+    _busy = true;
+    _verifiedPending = false;
+    try {
+      final row = await _read();
+      _requireCurrent();
+      _verifiedPending = row['status'] == 'pending';
+      return row;
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Call only from the explicit confirmation control, not on load or retry.
+  Future<BookingJson> cancelConfirmed() async {
+    _requireCurrent();
+    if (!canCancel) throw StateError('booking_inspection_required');
+    _busy = true;
+    _verifiedPending = false;
+    try {
+      final existing = await _read();
+      if (existing['status'] == 'cancelled') return existing;
+      final reply = await _call('cancelReservation');
+      if (reply.length != 1 || reply['cancelled'] != true) {
+        throw StateError('invalid_cancellation');
+      }
+      final result = await _read();
+      if (result['status'] != 'cancelled') {
+        throw StateError('invalid_cancellation');
+      }
+      return result;
+    } finally {
+      _busy = false;
+    }
+  }
+}
