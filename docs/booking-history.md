@@ -15,3 +15,7 @@ bind the mobile account screen to the real authenticated session.
 ## Isolated mobile presentation
 
 The Orders screen includes a read-only history panel, loaded explicitly only when a trusted composition root injects bookingHistoryTransportFactory and a client login has established a session. main.dart does not configure it. One page is kept in widget memory; an opaque per-login handle invalidates late reads on logout, account replacement and identity changes, even with the same token. No automatic request, legacy write fallback, customer data or production endpoint is added. Existing order and recovery screens remain available. Vehicle IDs are shown until an authoritative label mapping is available. Two widget tests cover paging and late responses across logins. Physical devices and production authentication remain separate release gates.
+
+## Local logout on connection failure
+
+Clear the in-memory account, history generation and quoted recovery session immediately, then delete the saved token before requesting remote logout. A failed remote logout is reported as an error and cannot restore the local session. This does not prove server-side revocation; production session expiry/revocation still needs separate verification. A secure-storage deletion failure also remains an error and must not be presented as a successful logout. The regression uses synthetic credentials and a failed remote reply.

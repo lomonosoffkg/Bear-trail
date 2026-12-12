@@ -10,10 +10,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Gateway implements Gateway {
+  _Gateway({this.logoutResponse});
+
+  final Future<void>? logoutResponse;
+
   @override
   Future<Json> call(String action, [Json input = const {}, String? token]) async {
     if (action == 'login') return {'token': 'synthetic-session'};
-    if (action == 'logout') return {};
+    if (action == 'logout') {
+      await logoutResponse;
+      return {};
+    }
     if (action == 'snapshot') {
       return {'user': token == null ? null : {'id': 'fixture', 'role': 'client'}};
     }
@@ -34,9 +41,9 @@ BookingJson row(int index) => {
   'currency': 'KGS', 'cancelledAt': null,
 };
 
-TrailStore fixture(BookingTransport send) {
+TrailStore fixture(BookingTransport send, {Gateway? gateway}) {
   FlutterSecureStorage.setMockInitialValues({});
-  return TrailStore(gateway: _Gateway(), prefs: _Preferences(),
+  return TrailStore(gateway: gateway ?? _Gateway(), prefs: _Preferences(),
     bookingHistoryTransportFactory: (account, token) {
       expect(account, 'fixture');
       expect(token, 'synthetic-session');
@@ -50,6 +57,39 @@ Future<void> login(TrailStore store) async {
 }
 
 void main() {
+  testWidgets('failed remote logout does not restore local session',
+      (tester) async {
+    final remote = Completer<void>();
+    final store = fixture(
+      (action, input) async => {'rows': [row(0)], 'nextCursor': null},
+      gateway: _Gateway(logoutResponse: remote.future),
+    );
+    addTearDown(store.dispose);
+    await login(store);
+    final previous = store.bookingHistorySession!;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: BookingHistoryPanel(store: store),
+    )));
+    await tester.tap(find.byKey(const Key('history-load')));
+    await tester.pumpAndSettle();
+    expect(find.text('car-0'), findsOneWidget);
+
+    final logout = store.logout();
+    await tester.pump();
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    expect(find.text('car-0'), findsNothing);
+    expect(await store.storage.readAll(), isEmpty);
+    remote.completeError(StateError('synthetic_network_failure'));
+    expect(await logout, isFalse);
+    await tester.pumpAndSettle();
+    expect(store.error, 'networkError');
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    await expectLater(store.loadBookingHistory(previous), throwsStateError);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('read-only paging and logout clear history', (tester) async {
     final actions = <String>[];
     final store = fixture((action, input) async {

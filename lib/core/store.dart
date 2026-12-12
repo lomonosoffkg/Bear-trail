@@ -488,13 +488,15 @@ class TrailStore extends ChangeNotifier {
   });
 
   Future<bool> logout() => _run(() async {
+    final token = _token;
+    // Local logout must not depend on a successful network response.
     _historySession = null;
-    notifyListeners();
-    await gateway.call('logout', {}, _token);
-    _token = null;
     _quotedSession = null;
+    _token = null;
     state = null;
+    notifyListeners();
     await storage.delete(key: _sessionKey);
+    await gateway.call('logout', {}, token);
     await _refresh();
   });
 
