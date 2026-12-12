@@ -15,12 +15,14 @@ BookingJson row(String id, {String platform = 'web', bool cancelled = false}) =>
 
 void main() {
   test('history reads cross-platform rows and freezes page and cursor', () async {
-    final rows = List.generate(20, (i) => row('r' + i.toString().padLeft(2, '0'),
+    final rows = List.generate(20, (i) => row('r${i.toString().padLeft(2, '0')}',
         platform: i.isEven ? 'android' : 'ios', cancelled: i == 0));
     final cursor = {'id': 'r19', 'startDay': '2027-04-01'};
     final client = BookingHistoryClient((action, input) async {
       expect(action, 'listReservations');
-      if (input['cursor'] == null) return {'rows': rows, 'nextCursor': cursor};
+      if (input['cursor'] == null) {
+        return {'rows': rows, 'nextCursor': cursor};
+      }
       expect(input, {'cursor': cursor});
       return {'rows': [row('r20')], 'nextCursor': null};
     }, isCurrent: () => true);
@@ -39,7 +41,7 @@ void main() {
 
   test('malformed cursor rejected before sending', () async {
     var calls = 0;
-    final client = BookingHistoryClient((_, __) async {
+    final client = BookingHistoryClient((_, _) async {
       calls++;
       return {};
     }, isCurrent: () => true);
@@ -64,14 +66,14 @@ void main() {
       [row('r1'), row('r1')],
       List.generate(21, (i) => row('r$i')),
     ]) {
-      final client = BookingHistoryClient((_, __) async =>
+      final client = BookingHistoryClient((_, _) async =>
           {'rows': rows, 'nextCursor': null}, isCurrent: () => true);
       await expectLater(client.listReservations(), throwsStateError);
     }
   });
 
   test('cursor must advance and must match a full page', () async {
-    final client = BookingHistoryClient((_, __) async => {
+    final client = BookingHistoryClient((_, _) async => {
       'rows': [row('r1')], 'nextCursor': {'id': 'r1', 'startDay': '2027-04-01'},
     }, isCurrent: () => true);
     await expectLater(client.listReservations(), throwsStateError);
@@ -84,7 +86,7 @@ void main() {
     var current = true;
     var calls = 0;
     final pending = Completer<BookingJson>();
-    final client = BookingHistoryClient((_, __) {
+    final client = BookingHistoryClient((_, _) {
       calls++;
       return pending.future;
     }, isCurrent: () => current);

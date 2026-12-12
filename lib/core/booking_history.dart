@@ -21,7 +21,7 @@ class BookingHistoryClient {
     if (value is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) {
       return null;
     }
-    final day = DateTime.tryParse(value + 'T00:00:00Z');
+    final day = DateTime.tryParse('${value}T00:00:00Z');
     return day != null && day.toIso8601String().substring(0, 10) == value
         ? day : null;
   }
