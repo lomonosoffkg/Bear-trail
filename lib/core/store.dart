@@ -1,21 +1,261 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'booking_history.dart';
+import 'booking_recovery.dart';
+import 'quoted_booking.dart';
 import 'engine.dart';
 import 'gateway.dart';
 import 'words.dart';
+import 'visibility_session.dart';
+
+enum QuotedRecoveryAction { check, retry, abandon }
+
+/// An inspected intent can be used only with its original authenticated
+/// coordinator. A logout or new session invalidates the UI handle.
+class QuotedRecoveryView {
+  const QuotedRecoveryView._(this.intent, this._journal);
+
+  final BookingRecoveryIntent intent;
+  final BookingRecoveryJournal _journal;
+}
 
 class TrailStore extends ChangeNotifier {
   TrailStore({
     required this.gateway,
     required this.prefs,
     FlutterSecureStorage? storage,
+    this.visibility,
+    this.quotedBookingFactory,
+    this.bookingHistoryTransportFactory,
   }) : storage = storage ?? const FlutterSecureStorage();
 
   final Gateway gateway;
   final SharedPreferencesAsync prefs;
   final FlutterSecureStorage storage;
+  final VisibilitySession? visibility;
+  // Trusted composition root only. No production session adapter is configured.
+  final BookingRecoveryJournal Function(String accountId, String token)?
+      quotedBookingFactory;
+  ({String accountId, String token, BookingRecoveryJournal journal})?
+      _quotedSession;
+
+  // Explicit injection only; main.dart does not configure the service.
+  final BookingTransport Function(String accountId, String token)?
+      bookingHistoryTransportFactory;
+  ({Object epoch, String accountId, String token})? _historySession;
+
+  Object? get bookingHistorySession {
+    final session = _historySession;
+    if (demo || bookingHistoryTransportFactory == null || session == null ||
+        session.token != _token || session.accountId != user?['id'] ||
+        user?['role'] != 'client') {
+      return null;
+    }
+    return session.epoch;
+  }
+
+  void _bindBookingHistory() {
+    final id = user?['id'];
+    final token = _token;
+    _historySession = !demo && bookingHistoryTransportFactory != null &&
+        id is String && id.isNotEmpty && token != null && token.isNotEmpty &&
+        user?['role'] == 'client'
+        ? (epoch: Object(), accountId: id, token: token)
+        : null;
+  }
+
+  /// The original session handle is required for each read. No persistent history.
+  Future<BookingJson> loadBookingHistory(
+    Object session, {BookingJson? cursor}
+  ) async {
+    final bound = _historySession;
+    final factory = bookingHistoryTransportFactory;
+    bool current() => identical(bookingHistorySession, session);
+    if (bound == null || factory == null || !current()) {
+      throw StateError('stale_booking_session');
+    }
+    final client = BookingHistoryClient(
+      factory(bound.accountId, bound.token), isCurrent: current,
+    );
+    final page = await client.listReservations(cursor: cursor);
+    if (!current()) {
+      throw StateError('stale_booking_session');
+    }
+    return page;
+  }
+
+  /// A controller is tied to both the login and the selected UI lifetime.
+  BookingHistoryCancellation historyCancellation(
+    Object session, BookingJson selected, {required bool Function() isActive}
+  ) {
+    final bound = _historySession;
+    final factory = bookingHistoryTransportFactory;
+    bool current() => identical(bookingHistorySession, session) && isActive();
+    if (bound == null || factory == null || !current()) {
+      throw StateError('stale_booking_session');
+    }
+    return BookingHistoryCancellation(
+      factory(bound.accountId, bound.token), selected: selected, isCurrent: current,
+    );
+  }
+
+  bool get quotedBookingAvailable => !demo && quotedBookingFactory != null;
+
+  BookingRecoveryJournal _currentQuotedJournal() {
+    final id = user?['id'];
+    final token = _token;
+    final factory = quotedBookingFactory;
+    if (!quotedBookingAvailable || factory == null || token == null ||
+        id is! String || id.isEmpty || user?['role'] != 'client') {
+      throw const TrailError('quoteUnavailable');
+    }
+    final existing = _quotedSession;
+    if (existing != null && existing.accountId == id && existing.token == token) {
+      return existing.journal;
+    }
+    final journal = factory(id, token);
+    _quotedSession = (accountId: id, token: token, journal: journal);
+    return journal;
+  }
+
+  static String _newRentalId() {
+    final random = Random.secure();
+    final hex = List.generate(16, (_) => random.nextInt(256))
+        .map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return 'rental-$hex';
+  }
+
+  /// Quote and explicit confirmation are serialized with account changes.
+  /// Driver and extras are not yet in the authoritative pricing contract.
+  Future<BookingJson?> requestQuotedRental({
+    required String carId,
+    required String startDay,
+    required String endDay,
+    String? routeId,
+    required String mode,
+    required List<String> extras,
+    required Future<bool> Function(RentalQuote quote) confirm,
+  }) async {
+    BookingJson? result;
+    final ok = await _run(() async {
+      if (mode != 'self' || extras.isNotEmpty) {
+        throw const TrailError('quoteSelfOnly');
+      }
+      if (routeId != null && !canOpenRoute(routeId)) {
+        throw const TrailError('forbidden');
+      }
+      final journal = _currentQuotedJournal();
+      final session = _quotedSession!;
+      if (await journal.hasUnresolved()) {
+        throw const TrailError('quoteRecoveryRequired');
+      }
+      final quote = await journal.client.quote(RentalTerms(
+        id: _newRentalId(), carId: carId, startDay: startDay,
+        endDay: endDay, routeId: routeId,
+      ));
+      if (!await confirm(quote)) return;
+      if (_token != session.token || user?['id'] != session.accountId ||
+          user?['role'] != 'client' ||
+          (routeId != null && !canOpenRoute(routeId))) {
+        throw const TrailError('forbidden');
+      }
+      result = await journal.submit(quote,
+        acceptedTotalMinor: quote.totalMinor,
+        acceptedCurrency: quote.currency,
+      );
+    });
+    return ok ? result : null;
+  }
+
+  Future<bool> acknowledgeQuotedBooking() => _run(() async {
+    final session = _quotedSession;
+    if (session == null || session.token != _token ||
+        session.accountId != user?['id'] || user?['role'] != 'client') {
+      throw const TrailError('forbidden');
+    }
+    await session.journal.acknowledge();
+  });
+  bool get quotedRecoveryAvailable =>
+      quotedBookingAvailable &&
+      _token != null &&
+      user?['role'] == 'client' &&
+      user?['id'] is String &&
+      (user!['id'] as String).isNotEmpty;
+
+  bool isCurrentQuotedRecovery(QuotedRecoveryView view) {
+    final session = _quotedSession;
+    return quotedRecoveryAvailable &&
+        session != null &&
+        identical(session.journal, view._journal) &&
+        session.token == _token &&
+        session.accountId == user?['id'];
+  }
+
+  Future<QuotedRecoveryView?> inspectQuotedRecovery() async {
+    QuotedRecoveryView? result;
+    final ok = await _run(() async {
+      final journal = _currentQuotedJournal();
+      final intent = await journal.inspect();
+      if (intent != null) {
+        final view = QuotedRecoveryView._(intent, journal);
+        if (!isCurrentQuotedRecovery(view)) {
+          throw const TrailError('forbidden');
+        }
+        result = view;
+      }
+    });
+    return ok ? result : null;
+  }
+
+  /// Retry/abandon require a separate explicit confirmation from the UI.
+  /// Check is read-only; none of the actions generates a replacement ID.
+  Future<BookingJson?> resolveQuotedRecovery(
+    QuotedRecoveryView view,
+    QuotedRecoveryAction action,
+  ) async {
+    BookingJson? result;
+    final ok = await _run(() async {
+      if (!isCurrentQuotedRecovery(view)) {
+        throw const TrailError('forbidden');
+      }
+      final intent = view.intent;
+      final journal = view._journal;
+      result = switch (action) {
+        QuotedRecoveryAction.check => await journal.recover(expected: intent),
+        QuotedRecoveryAction.retry => await journal.retryUnresolved(
+          acceptedTotalMinor: intent.totalMinor,
+          acceptedCurrency: intent.currency,
+          expected: intent,
+        ),
+        QuotedRecoveryAction.abandon =>
+          await journal.abandonUnresolved(expected: intent),
+      };
+      if (!isCurrentQuotedRecovery(view) || result == null) {
+        throw const TrailError('forbidden');
+      }
+    });
+    return ok ? result : null;
+  }
+
+  Future<bool> acknowledgeRecoveredBooking(QuotedRecoveryView view) =>
+      _run(() async {
+    if (!isCurrentQuotedRecovery(view)) {
+      throw const TrailError('forbidden');
+    }
+    await view._journal.acknowledge(expected: view.intent);
+  });
+
+  Timer? _visibilityTimer;
+  Object? _visibilityRequest;
+  List<String> _publishedRouteIds = const [];
+  bool _publishedRoutesSection = false;
   String language = 'ru';
   String currency = 'KGS';
   String? _token;
@@ -31,6 +271,80 @@ class TrailStore extends ChangeNotifier {
   List<Json> get orders => list('orders');
   List<Json> list(String key) => (state?[key] as List? ?? []).cast<Json>();
   String t(String key) => word(language, key);
+
+  // Never fall back to unfiltered routes in a real gateway. Historical orders
+  // and the independent safety information are not filtered by this projection.
+  bool get canShowRoutes => visibility?.visible('routes') ?? demo;
+
+  bool _routeAllowed(Json route) {
+    final id = route['id'];
+    return canShowRoutes &&
+        route['active'] == true &&
+        id is String &&
+        (visibility?.visible(id) ?? demo);
+  }
+
+  List<Json> get visibleRoutes =>
+      list('routes').where(_routeAllowed).toList(growable: false);
+
+  bool canOpenRoute(String id) =>
+      list('routes').any((route) => route['id'] == id && _routeAllowed(route));
+
+  void _publishVisibility() {
+    final ids = visibleRoutes.map((route) => route['id'] as String).toList();
+    final section = canShowRoutes;
+    if (section == _publishedRoutesSection &&
+        listEquals(ids, _publishedRouteIds)) {
+      return;
+    }
+    _publishedRoutesSection = section;
+    _publishedRouteIds = ids;
+    notifyListeners();
+  }
+
+  Future<void> resumeVisibility() async {
+    final session = visibility;
+    if (session == null || _visibilityTimer != null) return;
+    session.setOnline(true);
+    _visibilityTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      // Remove expired projections even when no user action occurs.
+      _publishVisibility();
+      if (timer.tick % 20 == 0) unawaited(refreshVisibility());
+    });
+    await refreshVisibility();
+  }
+
+  Future<void> refreshVisibility() async {
+    final session = visibility;
+    if (session == null || _visibilityTimer == null ||
+        _visibilityRequest != null) {
+      return;
+    }
+    final ticket = Object();
+    _visibilityRequest = ticket;
+    await session.refresh();
+    // A suspended or disposed store must ignore late responses.
+    if (!identical(_visibilityRequest, ticket)) return;
+    _visibilityRequest = null;
+    _publishVisibility();
+  }
+
+  void suspendVisibility({bool notify = true}) {
+    _visibilityTimer?.cancel();
+    _visibilityTimer = null;
+    _visibilityRequest = null;
+    visibility?.setOnline(false);
+    _publishedRouteIds = const [];
+    _publishedRoutesSection = false;
+    if (notify && visibility != null) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _historySession = null;
+    suspendVisibility(notify: false);
+    super.dispose();
+  }
   Future<Json> availability(String id) =>
       gateway.call('availability', {'car': id}, _token);
 
@@ -62,6 +376,13 @@ class TrailStore extends ChangeNotifier {
       return false;
     } finally {
       busy = false;
+      // Gateway snapshots may arrive after the visibility projection. Track
+      // what the next frame will actually render, including this new catalog.
+      if (visibility != null) {
+        _publishedRoutesSection = canShowRoutes;
+        _publishedRouteIds =
+            visibleRoutes.map((route) => route['id'] as String).toList();
+      }
       notifyListeners();
     }
   }
@@ -69,21 +390,81 @@ class TrailStore extends ChangeNotifier {
   String get _sessionKey => demo ? 'bear_demo_token' : 'bear_api_token_$apiUrl';
 
   Future<void> _refresh() async {
-    state = await gateway.call('snapshot', {}, _token);
+    final next = await gateway.call('snapshot', {}, _token);
+    final account = next['user'];
+    if (account != null && (account is! Map || account['role'] != 'client')) {
+      final hadToken = _token != null;
+      _token = null;
+      _quotedSession = null;
+      _historySession = null;
+      state = null;
+      if (hadToken) await storage.delete(key: _sessionKey);
+      throw const TrailError('forbidden');
+    }
+    state = next;
+    if (bookingHistorySession == null) _historySession = null;
     if (user == null && _token != null) {
       _token = null;
+      _quotedSession = null;
       await storage.delete(key: _sessionKey);
     }
   }
 
   Future<bool> refresh() => _run(_refresh);
 
+  // Debug CI evidence contains only a stage, exception type/code and car count.
+  // Never records tokens, request data, credentials or customer information.
+  static void _startupEvidence(
+    String status, {
+    String filename = 'beartrail-ci-startup.txt',
+  }) {
+    if (!kDebugMode || !const bool.fromEnvironment('BEAR_CI_SMOKE')) return;
+    try {
+      final file = File(
+        '${Directory.systemTemp.path}/$filename',
+      );
+      file.writeAsStringSync(status, flush: true);
+    } on FileSystemException {
+      debugPrint('BearTrail CI startup evidence unavailable');
+    }
+  }
+
+  // This is separate from catalog initialization: the fleet must actually
+  // finish a Flutter frame before simulator CI captures its screenshot.
+  void recordFleetFrame(int visibleCars) {
+    if (!demo || busy || state == null) return;
+    _startupEvidence(
+      'fleet-frame:$visibleCars',
+      filename: 'beartrail-ci-fleet-frame.txt',
+    );
+  }
+
   Future<bool> initialize() => _run(() async {
-    final saved = await prefs.getString('language');
-    if (languages.contains(saved)) language = saved!;
-    currency = await prefs.getString('currency') == 'USD' ? 'USD' : 'KGS';
-    _token = await storage.read(key: _sessionKey);
-    await _refresh();
+    var stage = 'preferences';
+    _startupEvidence(stage);
+    try {
+      final saved = await prefs.getString('language');
+      if (languages.contains(saved)) language = saved!;
+      currency = await prefs.getString('currency') == 'USD' ? 'USD' : 'KGS';
+      stage = 'secure-storage';
+      _startupEvidence(stage);
+      _token = await storage.read(key: _sessionKey);
+      stage = 'snapshot';
+      _startupEvidence(stage);
+      await _refresh();
+      _bindBookingHistory();
+      _startupEvidence('catalog-ready:${cars.length}');
+    } on PlatformException catch (e) {
+      final code = RegExp(r'^[A-Za-z0-9_. -]{1,64}$').hasMatch(e.code)
+          ? e.code
+          : 'redacted';
+      final detail = e.details is int ? ':${e.details}' : '';
+      _startupEvidence('failed:$stage:PlatformException:$code$detail');
+      rethrow;
+    } catch (e) {
+      _startupEvidence('failed:$stage:${e.runtimeType}');
+      rethrow;
+    }
   });
 
   Future<void> preferences({String? language, String? currency}) async {
@@ -105,20 +486,44 @@ class TrailStore extends ChangeNotifier {
   }) => _run(() async {
     final input = {'email': email, 'password': password};
     if (register) await gateway.call('register', input);
-    _token = (await gateway.call('login', input))['token'];
-    await storage.write(key: _sessionKey, value: _token);
-    await _refresh();
+    final token = (await gateway.call('login', input))['token'];
+    if (token is! String || token.isEmpty) {
+      throw const TrailError('invalidCredentials');
+    }
+    final next = await gateway.call('snapshot', {}, token);
+    final account = next['user'];
+    if (account is! Map || account['role'] != 'client') {
+      throw const TrailError('forbidden');
+    }
+    await storage.write(key: _sessionKey, value: token);
+    _quotedSession = null;
+    _token = token;
+    state = next;
+    _bindBookingHistory();
   });
 
   Future<bool> logout() => _run(() async {
-    await gateway.call('logout', {}, _token);
+    final token = _token;
+    // Local logout must not depend on a successful network response.
+    _historySession = null;
+    _quotedSession = null;
     _token = null;
     state = null;
+    notifyListeners();
     await storage.delete(key: _sessionKey);
+    await gateway.call('logout', {}, token);
     await _refresh();
   });
 
-  Future<bool> mutate(String action, Json input) => _run(() async {
+  Future<bool> mutate(String action, Json input, {String? routeId}) => _run(() async {
+    // No live write may fall back to the unquoted legacy booking API.
+    // Preserve access to historical orders and their cancellation.
+    if (action == 'book' && routeId != null && !canOpenRoute(routeId)) {
+      throw const TrailError('forbidden');
+    }
+    if (!demo && (action == 'book' || action == 'bookRoute')) {
+      throw const TrailError('quoteUnavailable');
+    }
     await gateway.call(action, input, _token);
     await _refresh();
   });

@@ -1,0 +1,196 @@
+name: iOS Simulator
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'lib/**'
+      - 'assets/**'
+      - 'pubspec.*'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'lib/**'
+      - 'assets/**'
+      - 'pubspec.*'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      # Keep normal simulator ad-hoc signing enabled so Keychain entitlements
+      # are embedded; no device signing, distribution certificate or publication.
+      - run: flutter build ios --simulator --debug --no-pub --dart-define=BEAR_CI_SMOKE=true
+      - name: Inspect simulator signing and entitlements
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ios-smoke"
+          codesign -d --entitlements :- build/ios/iphonesimulator/Runner.app > "$RUNNER_TEMP/ios-smoke/entitlements.plist" 2> "$RUNNER_TEMP/ios-smoke/codesign.txt"
+          cat "$RUNNER_TEMP/ios-smoke/entitlements.plist"
+      - name: Boot an available iPhone simulator
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ios-smoke"
+          xcodebuild -version | tee "$RUNNER_TEMP/ios-smoke/xcode.txt"
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/ios-smoke/devices.json"
+          python3 - <<'PY' > "$RUNNER_TEMP/ios-smoke/selected-device.txt"
+          import json, os, re
+          from pathlib import Path
+          devices = json.loads((Path(os.environ['RUNNER_TEMP']) / 'ios-smoke/devices.json').read_text())['devices']
+          candidates = []
+          for runtime, entries in devices.items():
+              if '.iOS-' not in runtime:
+                  continue
+              version = tuple(map(int, re.findall(r'\d+', runtime.split('.iOS-')[1])))
+              for device in entries:
+                  if device.get('isAvailable') and device['name'].startswith('iPhone'):
+                      candidates.append((version, device['name'], device['udid'], device['state']))
+          if not candidates:
+              raise SystemExit('No available iPhone simulator runtime is installed')
+          version, name, udid, state = max(candidates)
+          print(udid + '|' + state)
+          PY
+          IFS='|' read -r bt_ios_udid bt_ios_state < "$RUNNER_TEMP/ios-smoke/selected-device.txt"
+          printf 'BT_IOS_UDID=%s\n' "$bt_ios_udid" >> "$GITHUB_ENV"
+          if [ "$bt_ios_state" != 'Booted' ]; then
+            xcrun simctl boot "$bt_ios_udid"
+          fi
+          xcrun simctl bootstatus "$bt_ios_udid" -b
+      - name: Install Runner and confirm app container
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          bt_ios_app="$GITHUB_WORKSPACE/build/ios/iphonesimulator/Runner.app"
+          test -d "$bt_ios_app"
+          bt_ios_bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bt_ios_app/Info.plist")
+          bt_ios_executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bt_ios_app/Info.plist")
+          echo "Installing $bt_ios_bundle"
+          xcrun simctl install "$BT_IOS_UDID" "$bt_ios_app" 2>&1 | tee "$RUNNER_TEMP/ios-smoke/install.txt"
+          bt_ios_installed=$(xcrun simctl get_app_container "$BT_IOS_UDID" "$bt_ios_bundle" app)
+          test -d "$bt_ios_installed"
+          echo "Installation confirmed" | tee -a "$RUNNER_TEMP/ios-smoke/install.txt"
+          printf 'BT_IOS_BUNDLE=%s\nBT_IOS_EXECUTABLE=%s\n' "$bt_ios_bundle" "$bt_ios_executable" >> "$GITHUB_ENV"
+      - name: Launch Runner
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          bt_ios_bundle="$BT_IOS_BUNDLE"
+          bt_ios_executable="$BT_IOS_EXECUTABLE"
+          echo "Launching $bt_ios_bundle"
+          xcrun simctl launch --terminate-running-process "$BT_IOS_UDID" "$bt_ios_bundle" | tee "$RUNNER_TEMP/ios-smoke/launch.txt"
+          bt_ios_pid=$(awk -v bundle="$bt_ios_bundle:" '$1 == bundle && $2 ~ /^[0-9]+$/ {print $2}' "$RUNNER_TEMP/ios-smoke/launch.txt")
+          case "$bt_ios_pid" in
+            ''|*[!0-9]*) echo '::error::simctl launch did not return a valid application PID'; exit 1 ;;
+          esac
+          printf 'BT_IOS_PID=%s\nBT_IOS_EXECUTABLE=%s\nBT_IOS_BUNDLE=%s\n' "$bt_ios_pid" "$bt_ios_executable" "$bt_ios_bundle" >> "$GITHUB_ENV"
+      - name: Verify Runner stays alive for 15 seconds
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bt_ios_second in {1..15}; do
+            if ! kill -0 "$BT_IOS_PID" 2>/dev/null; then
+              echo "::error::Runner exited during the first $bt_ios_second seconds after launch"
+              exit 1
+            fi
+            sleep 1
+          done
+          bt_ios_command=$(ps -p "$BT_IOS_PID" -o comm=)
+          case "$bt_ios_command" in
+            "$BT_IOS_EXECUTABLE"|*/"$BT_IOS_EXECUTABLE") ;;
+            *) echo '::error::Launch PID no longer belongs to Runner'; exit 1 ;;
+          esac
+          ps -p "$BT_IOS_PID" -o pid=,etime=,comm= | tee "$RUNNER_TEMP/ios-smoke/process.txt"
+          printf '### iOS Simulator smoke test\n\nInstalled Runner.app, launched PID `%s`, and verified the same executable remained alive for 15 seconds.\n\nSimulator: `%s`.\n' "$BT_IOS_PID" "$BT_IOS_UDID" >> "$GITHUB_STEP_SUMMARY"
+      - name: Require successful demo catalog initialization
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          bt_data=$(xcrun simctl get_app_container "$BT_IOS_UDID" "$BT_IOS_BUNDLE" data)
+          evidence="$bt_data/tmp/beartrail-ci-startup.txt"
+          for i in {1..60}; do
+            if [ -f "$evidence" ]; then
+              status=$(cat "$evidence")
+              printf '%s\n' "$status" > "$RUNNER_TEMP/ios-smoke/startup.txt"
+              case "$status" in
+                catalog-ready:4)
+                  echo "Demo catalog initialized: 4 vehicles"
+                  exit 0
+                  ;;
+                failed:*|catalog-ready:*)
+                  echo "::error::Unexpected demo initialization result: $status"
+                  exit 1
+                  ;;
+              esac
+            fi
+            kill -0 "$BT_IOS_PID" 2>/dev/null || { echo "::error::Runner exited before catalog readiness"; exit 1; }
+            sleep 1
+          done
+          echo "::error::Catalog readiness not confirmed within 60 seconds"
+          exit 1
+      - name: Require rendered fleet frame
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          bt_data=$(xcrun simctl get_app_container "$BT_IOS_UDID" "$BT_IOS_BUNDLE" data)
+          evidence="$bt_data/tmp/beartrail-ci-fleet-frame.txt"
+          for i in {1..90}; do
+            if [ -f "$evidence" ]; then
+              status=$(cat "$evidence")
+              printf '%s\n' "$status" > "$RUNNER_TEMP/ios-smoke/fleet-frame.txt"
+              if [ "$status" = 'fleet-frame:4' ]; then
+                # Allow the rasterized frame to reach the simulator display.
+                sleep 3
+                kill -0 "$BT_IOS_PID"
+                xcrun simctl io "$BT_IOS_UDID" screenshot "$RUNNER_TEMP/ios-smoke/simulator.png"
+                test -s "$RUNNER_TEMP/ios-smoke/simulator.png"
+                echo "Fleet frame rendered: 4 visible vehicles"
+                exit 0
+              fi
+              echo "::error::Unexpected fleet frame: $status"
+              exit 1
+            fi
+            kill -0 "$BT_IOS_PID" 2>/dev/null || { echo "::error::Runner exited before rendering fleet"; exit 1; }
+            sleep 1
+          done
+          echo "::error::Fleet frame not confirmed within 90 seconds"
+          exit 1
+      - name: Capture simulator diagnostics
+        if: always() && env.BT_IOS_UDID != ''
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          if [ ! -s "$RUNNER_TEMP/ios-smoke/simulator.png" ]; then
+            xcrun simctl io "$BT_IOS_UDID" screenshot "$RUNNER_TEMP/ios-smoke/simulator.png" || true
+          fi
+          xcrun simctl spawn "$BT_IOS_UDID" log show --style compact --last 3m --predicate 'process == "Runner"' > "$RUNNER_TEMP/ios-smoke/runner.log" 2>&1 || true
+      - name: Upload simulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-smoke
+          if-no-files-found: warn
+          retention-days: 7
+

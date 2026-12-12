@@ -1,10 +1,10 @@
-import 'routes.dart';
-import '../core/words.dart';
 import 'package:flutter/material.dart';
 
 import '../core/engine.dart';
 import '../core/store.dart';
 import 'style.dart';
+import 'booking_recovery_dialog.dart';
+import 'booking_history_panel.dart';
 
 Future<bool?> showAuth(BuildContext context, TrailStore store) =>
     showDialog<bool>(context: context, builder: (_) => _AuthDialog(store));
@@ -100,15 +100,6 @@ class _AuthDialogState extends State<_AuthDialog> {
                         ),
                   child: Text(t('demoClient')),
                 ),
-                OutlinedButton(
-                  onPressed: waiting
-                      ? null
-                      : () => submit(
-                          demoEmail: 'admin@beartrail.demo',
-                          demoPassword: 'TrailAdmin2026!',
-                        ),
-                  child: Text(t('demoAdmin')),
-                ),
               ],
               if (waiting) const LinearProgressIndicator(),
               if (error != null)
@@ -153,13 +144,13 @@ class ProfileView extends StatelessWidget {
               children: [
                 const CircleAvatar(
                   backgroundColor: edge,
-                  child: Icon(Icons.person_outline, color: sand),
+                  child: Icon(Icons.person_outline, color: expeditionOrange),
                 ),
                 const SizedBox(height: 12),
                 if (store.demo)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(t('demo'), style: const TextStyle(color: sand)),
+                    child: Text(t('demo'), style: const TextStyle(color: expeditionOrange)),
                   ),
                 Text(store.user?['email'] ?? t('profileHint')),
                 const SizedBox(height: 12),
@@ -214,21 +205,17 @@ class ProfileView extends StatelessWidget {
 }
 
 class OrdersView extends StatelessWidget {
-  const OrdersView({super.key, required this.store, this.admin = false});
+  const OrdersView({super.key, required this.store});
   final TrailStore store;
-  final bool admin;
 
   @override
   Widget build(BuildContext context) {
     final t = store.t;
-    final orders = admin
-        ? store.orders
+    final userId = store.user?['id'];
+    final orders = userId == null
+        ? <Json>[]
         : store.orders
-              .where(
-                (o) =>
-                    o['user'] == store.user?['id'] ||
-                    o['owner'] == store.user?['id'],
-              )
+              .where((o) => o['user'] == userId || o['owner'] == userId)
               .toList();
     return ListView(
       padding: const EdgeInsets.all(18),
@@ -242,10 +229,21 @@ class OrdersView extends StatelessWidget {
             onPressed: () => showAuth(context, store),
             child: Text(t('login')),
           ),
-        ] else if (orders.isEmpty)
+        ] else if (orders.isEmpty && store.bookingHistorySession == null)
           Text(t('empty'), style: const TextStyle(color: muted)),
+        if (store.quotedRecoveryAvailable) ...[
+          const SizedBox(height: 10),
+          OutlinedButton(
+            key: const Key('open-booking-recovery'),
+            onPressed: store.busy
+                ? null
+                : () => showBookingRecovery(context, store),
+            child: Text(t('quoteRecoveryOpen')),
+          ),
+        ],
+        BookingHistoryPanel(store: store),
         for (final order in orders.reversed)
-          _OrderTile(store: store, order: order, admin: admin),
+          _OrderTile(store: store, order: order),
       ],
     );
   }
@@ -255,11 +253,9 @@ class _OrderTile extends StatelessWidget {
   const _OrderTile({
     required this.store,
     required this.order,
-    required this.admin,
   });
   final TrailStore store;
   final Json order;
-  final bool admin;
 
   Future<void> update(BuildContext context, String status) async {
     if (status == 'cancelled') {
@@ -294,7 +290,7 @@ class _OrderTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = store.t;
     final status = order['status'] as String;
-    final manageable = admin || order['user'] == store.user?['id'];
+    final manageable = store.user != null && order['user'] == store.user?['id'];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(15),
@@ -303,7 +299,7 @@ class _OrderTile extends StatelessWidget {
           children: [
             Text(
               t(status),
-              style: const TextStyle(color: sand, fontWeight: FontWeight.w800),
+              style: const TextStyle(color: expeditionOrange, fontWeight: FontWeight.w800),
             ),
             Text(
               order['model'],
@@ -315,8 +311,7 @@ class _OrderTile extends StatelessWidget {
             ),
             for (final extra in (order['extras'] as List? ?? []))
               Text('${extra['names']?[store.language] ?? t(extra['id'])} · ${store.money(extra['total'], order['usdRate'])}'),
-            if (admin) Text(order['email']),
-            if ((order['commission'] as int) > 0 && (admin || !manageable))
+            if ((order['commission'] as int) > 0 && !manageable)
               Text(
                 '${t('commission')} · ${store.money(order['commission'], order['usdRate'])}',
               ),
@@ -324,165 +319,18 @@ class _OrderTile extends StatelessWidget {
               Wrap(
                 spacing: 8,
                 children: [
-                  if (status == 'pending' || (admin && status == 'confirmed'))
+                  if (status == 'pending')
                     TextButton(
                       onPressed: store.busy
                           ? null
                           : () => update(context, 'cancelled'),
                       child: Text(t('cancel')),
                     ),
-                  if (admin && status == 'pending')
-                    TextButton(
-                      onPressed: store.busy
-                          ? null
-                          : () => update(context, 'confirmed'),
-                      child: Text(t('confirm')),
-                    ),
-                  if (admin && status == 'confirmed')
-                    TextButton(
-                      onPressed: store.busy
-                          ? null
-                          : () => update(context, 'completed'),
-                      child: Text(t('complete')),
-                    ),
                 ],
               ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class AdminView extends StatelessWidget {
-  const AdminView({super.key, required this.store});
-  final TrailStore store;
-  @override
-  Widget build(BuildContext context) {
-    final t = store.t;
-    return DefaultTabController(
-      length: 5,
-      child: Column(
-        children: [
-          TabBar(
-            isScrollable: true,
-            tabs: [
-              Tab(text: t('fleet')),
-              Tab(text: t('orders')),
-              Tab(text: t('settings')),
-              Tab(text: t('extras')),
-              Tab(text: t('routes')),
-            ],
-          ),
-          Expanded(
-            child: TabBarView(
-              children: [
-                ListView(
-                  padding: const EdgeInsets.all(18),
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () => _showCarEditor(context, store, null),
-                      icon: const Icon(Icons.add),
-                      label: Text(t('addCar')),
-                    ),
-                    const SizedBox(height: 10),
-                    for (final car in store.cars)
-                      Card(
-                        child: ListTile(
-                          title: Text(car['model']),
-                          subtitle: Text(
-                            '${car['edition']} · ${store.money(car['rate'])} · ${t(car['active'] == true ? 'active' : 'inactive')}',
-                          ),
-                          trailing: const Icon(Icons.edit_outlined),
-                          onTap: () => _showCarEditor(context, store, car),
-                        ),
-                      ),
-                  ],
-                ),
-                OrdersView(store: store, admin: true),
-                _RentalSettings(store),
-                _ExtraSettings(store),
-                RouteAdmin(store: store),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RentalSettings extends StatefulWidget {
-  const _RentalSettings(this.store);
-  final TrailStore store;
-  @override
-  State<_RentalSettings> createState() => _RentalSettingsState();
-}
-
-class _RentalSettingsState extends State<_RentalSettings> {
-  late final Json fields = Json.of(widget.store.settings);
-  late final controllers = {
-    for (final key in ['driverRate', 'usdRate', 'commission'])
-      key: TextEditingController(text: fields[key].toString()),
-  };
-
-  @override
-  void dispose() {
-    for (final controller in controllers.values) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.store;
-    final t = s.t;
-    return ListView(
-      padding: const EdgeInsets.all(18),
-      children: [
-        SectionTitle(t('settings')),
-        const SizedBox(height: 10),
-        for (final key in ['self', 'driver', 'market'])
-          SwitchListTile(
-            title: Text(t(key)),
-            value: fields[key],
-            contentPadding: EdgeInsets.zero,
-            onChanged: (value) => setState(() => fields[key] = value),
-          ),
-        for (final entry in controllers.entries)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: TextField(
-              controller: entry.value,
-              keyboardType: TextInputType.numberWithOptions(
-                decimal: entry.key == 'usdRate',
-              ),
-              decoration: InputDecoration(
-                labelText: t(entry.key),
-                suffixText: entry.key == 'commission' ? '%' : null,
-              ),
-            ),
-          ),
-        FilledButton(
-          onPressed: s.busy
-              ? null
-              : () async {
-                  final ok = await s.mutate('settings', {
-                    ...fields,
-                    'driverRate': int.tryParse(controllers['driverRate']!.text),
-                    'usdRate': num.tryParse(
-                      controllers['usdRate']!.text.replaceAll(',', '.'),
-                    ),
-                    'commission': int.tryParse(controllers['commission']!.text),
-                  });
-                  if (context.mounted) {
-                    notice(context, t(ok ? 'saved' : s.error ?? 'error'));
-                  }
-                },
-          child: Text(t('save')),
-        ),
-      ],
     );
   }
 }
@@ -512,8 +360,8 @@ class _CarEditorState extends State<_CarEditor> {
     for (final key in ['model', 'edition', 'engine', 'seats', 'rate'])
       key: TextEditingController(text: widget.car?[key]?.toString() ?? ''),
   };
-  late bool active = widget.car?['active'] ?? true;
-  late String photo = widget.car?['image'] ?? '';
+  late final bool active = widget.car?['active'] ?? true;
+  late final String photo = widget.car?['image'] ?? '';
   bool waiting = false;
   String? error;
   @override
@@ -531,11 +379,7 @@ class _CarEditorState extends State<_CarEditor> {
     return AlertDialog(
       title: Text(
         t(
-          widget.car != null
-              ? 'editCar'
-              : s.admin
-              ? 'addCar'
-              : 'listCar',
+          widget.car != null ? 'editCar' : 'listCar',
         ),
       ),
       content: SizedBox(
@@ -555,34 +399,7 @@ class _CarEditorState extends State<_CarEditor> {
                     decoration: InputDecoration(labelText: t(entry.key)),
                   ),
                 ),
-              if (s.admin) ...[
-                DropdownButtonFormField<String>(
-                  initialValue: photo,
-                  decoration: InputDecoration(labelText: t('photo')),
-                  items: [
-                    for (final (value, label) in [
-                      ('', t('noPhoto')),
-                      ('trail', 'Trail Edition'),
-                      ('limited', 'Limited'),
-                      ('trd', 'TRD Off-Road'),
-                      ('rubicon', 'Rubicon'),
-                    ])
-                      DropdownMenuItem(value: value, child: Text(label)),
-                  ],
-                  onChanged: waiting
-                      ? null
-                      : (value) => setState(() => photo = value ?? ''),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(t('active')),
-                  value: active,
-                  onChanged: waiting
-                      ? null
-                      : (value) => setState(() => active = value),
-                ),
-              ] else
-                Text(t('review')),
+              Text(t('review')),
               if (error != null)
                 Text(
                   t(error!),
@@ -632,70 +449,3 @@ class _CarEditorState extends State<_CarEditor> {
   }
 }
 
-class _ExtraSettings extends StatelessWidget {
-  const _ExtraSettings(this.store);
-  final TrailStore store;
-  @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(18),
-    children: [
-      FilledButton.icon(onPressed: store.busy ? null : () => edit(context, null, {}),
-        icon: const Icon(Icons.add), label: Text(store.t('addExtra'))),
-      for (final entry in (store.state?['extras'] as Map? ?? {}).entries)
-        if (entry.value['deleted'] != true)
-          ListTile(
-            title: Text(entry.value['names']?[store.language] ?? store.t(entry.key as String)),
-            subtitle: Text(store.money(entry.value['rate'])),
-            trailing: Icon(entry.value['active'] == true ? Icons.check_circle : Icons.block),
-            onTap: store.busy ? null : () => edit(context, entry.key as String, Map<String, dynamic>.from(entry.value as Map)),
-          ),
-    ],
-  );
-  Future<void> edit(BuildContext context, String? id, Json extra) async {
-    final names = {for (final lang in ['ru','en','ky']) lang: TextEditingController(
-      text: extra['names']?[lang] ?? (id == null ? '' : word(lang, id)))};
-    final descriptions = {for (final lang in names.keys) lang: TextEditingController(text: extra['descriptions']?[lang] ?? '')};
-    final rate = TextEditingController(text: (extra['rate'] ?? 0).toString());
-    final stock = TextEditingController(text: extra['stock']?.toString() ?? '');
-    var active = extra['active'] != false;
-    var once = TrailEngine.extraOnce(id ?? '', extra);
-    final cars = (extra['cars'] as List? ?? []).cast<String>().toSet();
-    final result = await showDialog<Json>(context: context, builder: (context) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: Text(store.t('extras')),
-        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          for (final lang in names.keys) ...[
-            TextField(controller: names[lang], decoration: InputDecoration(labelText: '${store.t('extraName')} ($lang)')),
-            TextField(controller: descriptions[lang], decoration: InputDecoration(labelText: '${store.t('extraDescription')} ($lang)')),
-          ],
-          TextField(controller: rate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'KGS')),
-          TextField(controller: stock, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: store.t('extraStock'))),
-          SwitchListTile(title: Text(store.t('once')), value: once, onChanged: (v) => setState(() => once = v)),
-          SwitchListTile(title: Text(store.t('active')), value: active, onChanged: (v) => setState(() => active = v)),
-          Text(store.t('extraCars')),
-          for (final car in store.cars)
-            CheckboxListTile(title: Text('${car['model']} ${car['edition']}'), value: cars.contains(car['id']),
-              onChanged: (v) => setState(() { if (v == true) {cars.add(car['id'] as String);} else {cars.remove(car['id']);} })),
-        ])),
-        actions: [
-          if (id != null) TextButton(onPressed: () => Navigator.pop(context, <String,dynamic>{'delete': true, 'id': id}), child: Text(store.t('deleteExtra'))),
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(store.t('cancel'))),
-          TextButton(onPressed: () {
-            final price = int.tryParse(rate.text);
-            final count = int.tryParse(stock.text);
-            if (price == null || price < 0 || price > 100000 || (stock.text.isNotEmpty && (count == null || count < 0 || count > 10000)) ||
-                names.values.any((c) => c.text.trim().isEmpty || c.text.length > 100) || descriptions.values.any((c) => c.text.length > 500)) { return; }
-            Navigator.pop(context, <String,dynamic>{'id': id, 'rate': price, 'stock': count, 'active': active, 'once': once,
-              'names': {for (final e in names.entries) e.key: e.value.text.trim()},
-              'descriptions': {for (final e in descriptions.entries) e.key: e.value.text.trim()}, 'cars': cars.toList()});
-          }, child: Text(store.t('confirm'))),
-        ],
-      ),
-    ));
-    for (final c in [...names.values, ...descriptions.values, rate, stock]) {c.dispose();}
-    if (result != null && context.mounted) {
-      final ok = await store.mutate(result['delete'] == true ? 'deleteExtra' : 'saveExtra', result);
-      if (!ok && context.mounted) { notice(context, store.t(store.error ?? 'error')); }
-    }
-  }
-}

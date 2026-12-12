@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/engine.dart';
 import '../core/store.dart';
 import 'profile.dart';
+import 'quoted_booking_dialog.dart';
 import 'style.dart';
 
 class FleetView extends StatefulWidget {
@@ -17,6 +18,7 @@ class FleetView extends StatefulWidget {
 class _FleetViewState extends State<FleetView> {
   final _fleet = GlobalKey();
   int filter = 0;
+  bool _ciFrameReported = false;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +35,16 @@ class _FleetViewState extends State<FleetView> {
                   (filter == 1) == (car['owner'] == null)),
         )
         .toList();
+    if (const bool.fromEnvironment('BEAR_CI_SMOKE') &&
+        !_ciFrameReported &&
+        store.demo &&
+        !store.busy) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || store.busy || _ciFrameReported) return;
+        _ciFrameReported = true;
+        store.recordFleetFrame(cars.length);
+      });
+    }
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
       children: [
@@ -70,7 +82,7 @@ class _FleetViewState extends State<FleetView> {
                       DecoratedBox(
                         decoration: BoxDecoration(
                           color: ink.withValues(alpha: .85),
-                          border: Border.all(color: sand.withValues(alpha: .6)),
+                          border: Border.all(color: expeditionOrange.withValues(alpha: .6)),
                           borderRadius: BorderRadius.circular(30),
                         ),
                         child: Padding(
@@ -81,7 +93,7 @@ class _FleetViewState extends State<FleetView> {
                           child: Text(
                             t('tag'),
                             style: const TextStyle(
-                              color: sand,
+                              color: expeditionOrange,
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 1,
@@ -133,7 +145,7 @@ class _FleetViewState extends State<FleetView> {
             Text(
               cars.length.toString().padLeft(2, '0'),
               style: const TextStyle(
-                color: sand,
+                color: expeditionOrange,
                 fontFamily: 'Oswald',
                 fontSize: 22,
                 fontWeight: FontWeight.w500,
@@ -225,7 +237,7 @@ class _FleetCard extends StatelessWidget {
                     child: Text(
                       car['edition'],
                       style: const TextStyle(
-                        color: sand,
+                        color: expeditionOrange,
                         fontSize: 10,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 1,
@@ -267,7 +279,7 @@ class _FleetCard extends StatelessWidget {
                     Text(
                       store.money(car['rate']),
                       style: const TextStyle(
-                        color: sand,
+                        color: expeditionOrange,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -278,7 +290,7 @@ class _FleetCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(width: 5),
-                const Icon(Icons.chevron_right, color: sand, size: 19),
+                const Icon(Icons.chevron_right, color: expeditionOrange, size: 19),
               ],
             ),
           ),
@@ -289,9 +301,15 @@ class _FleetCard extends StatelessWidget {
 }
 
 class VehicleView extends StatefulWidget {
-  const VehicleView({super.key, required this.store, required this.id});
+  const VehicleView({
+    super.key,
+    required this.store,
+    required this.id,
+    this.routeId,
+  });
   final TrailStore store;
   final String id;
+  final String? routeId;
   @override
   State<VehicleView> createState() => _VehicleViewState();
 }
@@ -317,6 +335,13 @@ class _VehicleViewState extends State<VehicleView> {
     builder: (context, _) {
       final s = widget.store;
       final t = s.t;
+      final routeId = widget.routeId;
+      if (routeId != null && !s.canOpenRoute(routeId)) {
+        return Scaffold(
+          appBar: AppBar(title: Text(t('fleet'))),
+          body: Center(child: Text(t('notFound'))),
+        );
+      }
       final car = s.cars.where((c) => c['id'] == widget.id).firstOrNull;
       final modes = [
         'self',
@@ -352,7 +377,7 @@ class _VehicleViewState extends State<VehicleView> {
                   Text(
                     car['edition'],
                     style: const TextStyle(
-                      color: sand,
+                      color: expeditionOrange,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.5,
                     ),
@@ -375,7 +400,7 @@ class _VehicleViewState extends State<VehicleView> {
                   Text(
                     '${s.money(car['rate'])} / ${t('day')}',
                     style: const TextStyle(
-                      color: sand,
+                      color: expeditionOrange,
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
                     ),
@@ -471,22 +496,78 @@ class _VehicleViewState extends State<VehicleView> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Text(
-                        '${t('total')}  ${s.money(total)}',
+                        '${t(s.demo ? 'total' : 'quoteEstimate')}  ${s.money(total)}',
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
+                  if (!s.demo && !s.quotedBookingAvailable)
+                    Text(t('quoteUnavailable')),
+                  if (s.quotedBookingAvailable &&
+                      (option != 'self' || selected.isNotEmpty))
+                    Text(t('quoteSelfOnly')),
                   FilledButton(
-                    onPressed: range == null || option == null || s.busy
+                    onPressed: range == null || option == null || s.busy ||
+                        (!s.demo && (!s.quotedBookingAvailable ||
+                          option != 'self' || selected.isNotEmpty))
                         ? null
                         : () async {
+                            if (routeId != null && !s.canOpenRoute(routeId)) {
+                              return;
+                            }
                             if (s.user == null) {
                               if (await showAuth(context, s) != true ||
                                   !context.mounted) {
                                 return;
                               }
+                            }
+                            if (!s.demo) {
+                              final result = await s.requestQuotedRental(
+                                carId: widget.id,
+                                startDay: TrailEngine.dateKey(range.start),
+                                endDay: TrailEngine.dateKey(range.end),
+                                routeId: routeId,
+                                mode: option,
+                                extras: selected.map((entry) => entry.key as String).toList(),
+                                confirm: (quote) async {
+                                  if (!context.mounted) return false;
+                                  return showQuotedBookingConfirmation(
+                                    context, quote: quote, translate: t,
+                                  );
+                                },
+                              );
+                              if (!context.mounted) return;
+                              if (result == null) {
+                                if (s.error != null) {
+                                  notice(context, t(s.error!));
+                                }
+                                return;
+                              }
+                              final seen = await showDialog<bool>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (dialogContext) => AlertDialog(
+                                  title: Text(t(result['status'] == 'cancelled'
+                                      ? 'quoteCancelled' : 'booked')),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                                      child: Text(t('quoteResultSeen')),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (seen == true) {
+                                final cleared = await s.acknowledgeQuotedBooking();
+                                if (!context.mounted) return;
+                                if (!cleared) {
+                                  notice(context, t(s.error ?? 'error'));
+                                }
+                              }
+                              if (context.mounted) reload();
+                              return;
                             }
                             final ok = await s.mutate('book', {
                               'car': widget.id,
@@ -494,7 +575,7 @@ class _VehicleViewState extends State<VehicleView> {
                               'extras': selected.map((entry) => entry.key).toList(),
                               'start': TrailEngine.dateKey(range.start),
                               'end': TrailEngine.dateKey(range.end),
-                            });
+                            }, routeId: routeId);
                             if (!context.mounted) return;
                             if (ok) {
                               notice(context, t('booked'));
@@ -563,7 +644,7 @@ class _CalendarState extends State<_Calendar> {
             children: [
               Text(
                 t(start == null || end != null ? 'start' : 'end'),
-                style: const TextStyle(color: sand),
+                style: const TextStyle(color: expeditionOrange),
               ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -704,9 +785,9 @@ class _CalendarState extends State<_Calendar> {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: marked
-                  ? sand
+                  ? expeditionOrange
                   : inside
-                  ? sand.withValues(alpha: .25)
+                  ? expeditionOrange.withValues(alpha: .25)
                   : null,
               borderRadius: BorderRadius.circular(8),
             ),
