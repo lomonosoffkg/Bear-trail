@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'booking_history.dart';
 import 'booking_recovery.dart';
 import 'quoted_booking.dart';
 import 'engine.dart';
@@ -32,6 +33,7 @@ class TrailStore extends ChangeNotifier {
     FlutterSecureStorage? storage,
     this.visibility,
     this.quotedBookingFactory,
+    this.bookingHistoryTransportFactory,
   }) : storage = storage ?? const FlutterSecureStorage();
 
   final Gateway gateway;
@@ -43,6 +45,51 @@ class TrailStore extends ChangeNotifier {
       quotedBookingFactory;
   ({String accountId, String token, BookingRecoveryJournal journal})?
       _quotedSession;
+
+  // Explicit injection only; main.dart does not configure the service.
+  final BookingTransport Function(String accountId, String token)?
+      bookingHistoryTransportFactory;
+  ({Object epoch, String accountId, String token})? _historySession;
+
+  Object? get bookingHistorySession {
+    final session = _historySession;
+    if (demo || bookingHistoryTransportFactory == null || session == null ||
+        session.token != _token || session.accountId != user?['id'] ||
+        user?['role'] != 'client') {
+      return null;
+    }
+    return session.epoch;
+  }
+
+  void _bindBookingHistory() {
+    final id = user?['id'];
+    final token = _token;
+    _historySession = !demo && bookingHistoryTransportFactory != null &&
+        id is String && id.isNotEmpty && token != null && token.isNotEmpty &&
+        user?['role'] == 'client'
+        ? (epoch: Object(), accountId: id, token: token)
+        : null;
+  }
+
+  /// The original session handle is required for each read. No persistent history.
+  Future<BookingJson> loadBookingHistory(
+    Object session, {BookingJson? cursor}
+  ) async {
+    final bound = _historySession;
+    final factory = bookingHistoryTransportFactory;
+    bool current() => identical(bookingHistorySession, session);
+    if (bound == null || factory == null || !current()) {
+      throw StateError('stale_booking_session');
+    }
+    final client = BookingHistoryClient(
+      factory(bound.accountId, bound.token), isCurrent: current,
+    );
+    final page = await client.listReservations(cursor: cursor);
+    if (!current()) {
+      throw StateError('stale_booking_session');
+    }
+    return page;
+  }
 
   bool get quotedBookingAvailable => !demo && quotedBookingFactory != null;
 
@@ -279,6 +326,7 @@ class TrailStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _historySession = null;
     suspendVisibility(notify: false);
     super.dispose();
   }
@@ -333,11 +381,13 @@ class TrailStore extends ChangeNotifier {
       final hadToken = _token != null;
       _token = null;
       _quotedSession = null;
+      _historySession = null;
       state = null;
       if (hadToken) await storage.delete(key: _sessionKey);
       throw const TrailError('forbidden');
     }
     state = next;
+    if (bookingHistorySession == null) _historySession = null;
     if (user == null && _token != null) {
       _token = null;
       _quotedSession = null;
@@ -387,6 +437,7 @@ class TrailStore extends ChangeNotifier {
       stage = 'snapshot';
       _startupEvidence(stage);
       await _refresh();
+      _bindBookingHistory();
       _startupEvidence('catalog-ready:${cars.length}');
     } on PlatformException catch (e) {
       final code = RegExp(r'^[A-Za-z0-9_. -]{1,64}$').hasMatch(e.code)
@@ -433,9 +484,12 @@ class TrailStore extends ChangeNotifier {
     _quotedSession = null;
     _token = token;
     state = next;
+    _bindBookingHistory();
   });
 
   Future<bool> logout() => _run(() async {
+    _historySession = null;
+    notifyListeners();
     await gateway.call('logout', {}, _token);
     _token = null;
     _quotedSession = null;

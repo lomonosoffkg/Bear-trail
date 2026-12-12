@@ -4,6 +4,7 @@ import '../core/engine.dart';
 import '../core/store.dart';
 import 'style.dart';
 import 'booking_recovery_dialog.dart';
+import 'booking_history_panel.dart';
 
 Future<bool?> showAuth(BuildContext context, TrailStore store) =>
     showDialog<bool>(context: context, builder: (_) => _AuthDialog(store));
@@ -228,7 +229,7 @@ class OrdersView extends StatelessWidget {
             onPressed: () => showAuth(context, store),
             child: Text(t('login')),
           ),
-        ] else if (orders.isEmpty)
+        ] else if (orders.isEmpty && store.bookingHistorySession == null)
           Text(t('empty'), style: const TextStyle(color: muted)),
         if (store.quotedRecoveryAvailable) ...[
           const SizedBox(height: 10),
@@ -240,6 +241,7 @@ class OrdersView extends StatelessWidget {
             child: Text(t('quoteRecoveryOpen')),
           ),
         ],
+        BookingHistoryPanel(store: store),
         for (final order in orders.reversed)
           _OrderTile(store: store, order: order),
       ],
