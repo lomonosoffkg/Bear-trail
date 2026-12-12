@@ -52,7 +52,11 @@ class _HistoryPageState extends State<_HistoryPage> {
       if (!mounted || !current) return;
       setState(() { failed = true; });
     } finally {
-      if (mounted && current) setState(() { loading = false; });
+      if (mounted && current) {
+        setState(() {
+          loading = false;
+        });
+      }
     }
   }
 
