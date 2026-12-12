@@ -43,9 +43,10 @@ class QuotedBookingHttp {
     'getReservation': {'id'},
     'abandonReservation': {'id'},
     'cancelReservation': {'id'},
+    'listReservations': {'cursor'},
   };
 
-  /// Only the seven commands currently consumed by QuotedBookingClient.
+  /// Only the supported quoted booking and read-only history commands.
   /// Never infer absence from HTTP errors or repeat a write automatically.
   Future<BookingJson> call(String action, BookingJson input) async {
     final fields = _fields[action];

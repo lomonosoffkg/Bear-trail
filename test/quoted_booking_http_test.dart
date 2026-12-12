@@ -150,6 +150,18 @@ void main() {
     expect(client.closed, isTrue);
   });
 
+  test('history permits only the cursor envelope', () async {
+    final client = _Client(_Response([utf8.encode('{"rows":[],"nextCursor":null}')]));
+    final http = transport(client);
+    await expectLater(http.call('listReservations', {'cursor': null, 'actorId': 'other'}), throwsStateError);
+    expect(client.calls, 0);
+    expect(await http.call('listReservations', {'cursor': null}), {'rows': [], 'nextCursor': null});
+    expect(jsonDecode(utf8.decode(client.request.bytes)), {
+      'action': 'listReservations', 'input': {'cursor': null},
+    });
+    expect(client.calls, 1);
+  });
+
   test('redirect and error statuses fail closed without retry or body leak', () async {
     for (final status in [302, 401, 404, 409, 503]) {
       final client = _Client(_Response([utf8.encode('{"error":"private"}')],
