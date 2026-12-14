@@ -187,8 +187,16 @@ void main() {
     await helpers.waitUntil(tester, () => !store.busy);
     debugPrint('BT_QUOTED_FLOW: exact server quote accepted and reserved');
 
-    await tester.pageBack();
+    // The production screen uses a Material AppBar on both platforms.
+    // pageBack() searched for a Cupertino widget in native CI.
+    final back = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byType(BackButton),
+    ).hitTestable();
+    expect(back, findsOneWidget);
+    await tester.tap(back);
     await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar).hitTestable(), findsOneWidget);
     await tester.tap(
       find.descendant(
         of: find.byType(NavigationBar),

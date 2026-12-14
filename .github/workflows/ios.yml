@@ -103,7 +103,9 @@ jobs:
           esac
           printf 'BT_IOS_PID=%s\nBT_IOS_EXECUTABLE=%s\nBT_IOS_BUNDLE=%s\n' "$bt_ios_pid" "$bt_ios_executable" "$bt_ios_bundle" >> "$GITHUB_ENV"
       - name: Verify Runner stays alive for 15 seconds
-        timeout-minutes: 1
+        # Hosted runner scheduling can consume the former one-minute budget.
+        # Keep every PID check and the 15-second observation unchanged.
+        timeout-minutes: 3
         shell: bash
         run: |
           set -euo pipefail
