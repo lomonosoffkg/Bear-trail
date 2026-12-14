@@ -326,8 +326,11 @@ class _VehicleViewState extends State<VehicleView> {
     availability = widget.store.availability(widget.id);
   }
 
-  void reload() =>
-      setState(() => availability = widget.store.availability(widget.id));
+  void reload() {
+    setState(() {
+      availability = widget.store.availability(widget.id);
+    });
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
