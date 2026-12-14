@@ -393,6 +393,16 @@ class TrailStore extends ChangeNotifier {
   // until an explicit, verified login succeeds. Missing means legacy install.
   String get _logoutIntentKey => '${_sessionKey}_logout_intent';
 
+  // A server-confirmed invalid session must not become restorable simply
+  // because secure storage cannot delete the cached token.
+  Future<void> _blockCachedSession() async {
+    try {
+      await prefs.setString(_logoutIntentKey, 'blocked');
+    } finally {
+      await storage.delete(key: _sessionKey);
+    }
+  }
+
   Future<void> _refresh() async {
     final next = await gateway.call('snapshot', {}, _token);
     final account = next['user'];
@@ -402,7 +412,7 @@ class TrailStore extends ChangeNotifier {
       _quotedSession = null;
       _historySession = null;
       state = null;
-      if (hadToken) await storage.delete(key: _sessionKey);
+      if (hadToken) await _blockCachedSession();
       throw const TrailError('forbidden');
     }
     state = next;
@@ -410,7 +420,8 @@ class TrailStore extends ChangeNotifier {
     if (user == null && _token != null) {
       _token = null;
       _quotedSession = null;
-      await storage.delete(key: _sessionKey);
+      _historySession = null;
+      await _blockCachedSession();
     }
   }
 

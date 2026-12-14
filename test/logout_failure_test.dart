@@ -59,6 +59,7 @@ class _Gateway implements Gateway {
   int logins = 0;
   bool failLogout = false;
   String? current;
+  String? snapshotRole = 'client';
   final snapshots = <String?>[];
 
   @override
@@ -81,8 +82,8 @@ class _Gateway implements Gateway {
     if (action == 'snapshot') {
       snapshots.add(token);
       return {
-        'user': token != null && token == current
-            ? {'id': 'fixture', 'role': 'client'}
+        'user': token != null && token == current && snapshotRole != null
+            ? {'id': 'fixture', 'role': snapshotRole}
             : null,
       };
     }
@@ -143,6 +144,53 @@ void main() {
     expect(await store.logout(), isFalse);
     expect(storage.values, isEmpty);
     expect(gateway.logouts, 1);
+    expect(store.user, isNull);
+  });
+
+  for (final role in <String?>[null, 'admin']) {
+    test('invalid snapshot blocks cached session despite failed deletion: $role', () async {
+      final prefs = _Prefs();
+      final storage = _Storage();
+      final gateway = _Gateway();
+      TrailStore fresh() => TrailStore(
+        gateway: gateway,
+        prefs: prefs,
+        storage: storage,
+        bookingHistoryTransportFactory: (_, _) => (action, input) async => {},
+      );
+      final store = fresh();
+      addTearDown(store.dispose);
+      expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
+      expect(store.bookingHistorySession, isNotNull);
+      gateway.snapshotRole = role;
+      storage.failDelete = true;
+      expect(await store.refresh(), isFalse);
+      expect(store.user, isNull);
+      expect(store.bookingHistorySession, isNull);
+      expect(storage.values.values.single, 'synthetic-session-1');
+
+      // Even if the fixture later accepts the same token, do not resubmit it.
+      gateway.snapshotRole = 'client';
+      final restored = fresh();
+      addTearDown(restored.dispose);
+      expect(await restored.initialize(), isTrue);
+      expect(gateway.snapshots.last, isNull);
+      expect(restored.user, isNull);
+      expect(restored.bookingHistorySession, isNull);
+    });
+  }
+
+  test('invalid snapshot still attempts deletion if blocking marker fails', () async {
+    final prefs = _Prefs();
+    final storage = _Storage();
+    final gateway = _Gateway();
+    final store = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+    addTearDown(store.dispose);
+    expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
+    gateway.snapshotRole = null;
+    prefs.failures['write'] = true;
+    expect(await store.refresh(), isFalse);
+    expect(storage.values, isEmpty);
     expect(store.user, isNull);
   });
 
