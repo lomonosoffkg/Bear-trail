@@ -192,9 +192,10 @@ void main() {
     final back = find.descendant(
       of: find.byType(AppBar),
       matching: find.byType(BackButton),
-    ).hitTestable();
-    expect(back, findsOneWidget);
-    await tester.tap(back);
+    );
+    final visibleBack = back.hitTestable();
+    expect(visibleBack, findsOneWidget);
+    await tester.tap(visibleBack);
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar).hitTestable(), findsOneWidget);
     await tester.tap(
