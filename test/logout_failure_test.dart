@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:bear_trail/core/engine.dart';
 import 'package:bear_trail/core/gateway.dart';
 import 'package:bear_trail/core/store.dart';
@@ -120,7 +122,11 @@ void main() {
       expect(gateway.logouts, 1);
       expect(store.user, isNull);
       expect(store.bookingHistorySession, isNull);
-      expect(storage.values.values.single, 'synthetic-session-1');
+      expect(jsonDecode(storage.values.values.single), {
+        'version': 1,
+        'token': 'synthetic-session-1',
+        'accountId': 'fixture',
+      });
 
       final restored = fresh();
       addTearDown(restored.dispose);
@@ -174,7 +180,11 @@ void main() {
       expect(await store.refresh(), isFalse);
       expect(store.user, isNull);
       expect(store.bookingHistorySession, isNull);
-      expect(storage.values.values.single, 'synthetic-session-1');
+      expect(jsonDecode(storage.values.values.single), {
+        'version': 1,
+        'token': 'synthetic-session-1',
+        'accountId': 'fixture',
+      });
 
       // Even if the fixture later accepts the same token, do not resubmit it.
       gateway.snapshotRole = 'client';
@@ -220,7 +230,11 @@ void main() {
     expect(await store.refresh(), isFalse);
     expect(store.user, isNull);
     expect(store.bookingHistorySession, isNull);
-    expect(storage.values.values.single, 'synthetic-session-1');
+    expect(jsonDecode(storage.values.values.single), {
+        'version': 1,
+        'token': 'synthetic-session-1',
+        'accountId': 'fixture',
+      });
 
     gateway.snapshotError = null;
     final restored = fresh();
@@ -239,7 +253,11 @@ void main() {
     expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
     gateway.snapshotError = const TrailError('networkError');
     expect(await store.refresh(), isFalse);
-    expect(storage.values.values.single, 'synthetic-session-1');
+    expect(jsonDecode(storage.values.values.single), {
+        'version': 1,
+        'token': 'synthetic-session-1',
+        'accountId': 'fixture',
+      });
 
     gateway.snapshotError = null;
     final restored = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
@@ -270,7 +288,11 @@ void main() {
       expect(store.user, isNull);
       expect(store.state, isNull);
       expect(store.bookingHistorySession, isNull);
-      expect(storage.values.values.single, 'synthetic-session-1');
+      expect(jsonDecode(storage.values.values.single), {
+        'version': 1,
+        'token': 'synthetic-session-1',
+        'accountId': 'fixture',
+      });
 
       gateway.snapshotId = 'fixture';
       final restored = fresh();
@@ -325,5 +347,72 @@ void main() {
     expect(await restored.initialize(), isFalse);
     expect(restored.user, isNull);
     expect(gateway.snapshots, hasLength(count));
+  });
+
+  test('restored account must match the secure record after restart', () async {
+    final prefs = _Prefs();
+    final storage = _Storage();
+    final gateway = _Gateway();
+    TrailStore fresh() => TrailStore(
+      gateway: gateway,
+      prefs: prefs,
+      storage: storage,
+      bookingHistoryTransportFactory: (_, _) => (action, input) async => {},
+    );
+    final original = fresh();
+    expect(await original.authenticate('fixture@example.invalid', 'test'), isTrue);
+    original.dispose();
+    gateway.snapshotId = 'different-account';
+    storage.failDelete = true;
+    final restored = fresh();
+    addTearDown(restored.dispose);
+    expect(await restored.initialize(), isFalse);
+    expect(restored.user, isNull);
+    expect(restored.bookingHistorySession, isNull);
+    gateway.snapshotId = 'fixture';
+    final next = fresh();
+    addTearDown(next.dispose);
+    expect(await next.initialize(), isTrue);
+    expect(gateway.snapshots.last, isNull);
+    expect(next.user, isNull);
+  });
+
+  for (final invalid in [
+    'legacy-raw-token',
+    '{"version":2,"token":"synthetic-session-1","accountId":"fixture"}',
+    '{"version":1,"token":"synthetic-session-1","accountId":" "}',
+    '{"version":1,"token":"","accountId":"fixture"}',
+  ]) {
+    test('unbound or unsupported cached record is never sent', () async {
+      final prefs = _Prefs();
+      final storage = _Storage();
+      final gateway = _Gateway();
+      final original = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+      expect(await original.authenticate('fixture@example.invalid', 'test'), isTrue);
+      original.dispose();
+      storage.values[storage.values.keys.single] = invalid;
+      final restored = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+      addTearDown(restored.dispose);
+      expect(await restored.initialize(), isTrue);
+      expect(gateway.snapshots.last, isNull);
+      expect(restored.user, isNull);
+      expect(storage.values, isEmpty);
+    });
+  }
+
+  test('secure record without committed login marker requires login', () async {
+    final prefs = _Prefs();
+    final storage = _Storage();
+    final gateway = _Gateway();
+    final original = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+    expect(await original.authenticate('fixture@example.invalid', 'test'), isTrue);
+    original.dispose();
+    prefs.values.clear();
+    final restored = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+    addTearDown(restored.dispose);
+    expect(await restored.initialize(), isTrue);
+    expect(gateway.snapshots.last, isNull);
+    expect(restored.user, isNull);
+    expect(storage.values, isEmpty);
   });
 }

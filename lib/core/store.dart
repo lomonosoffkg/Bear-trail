@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -259,6 +260,7 @@ class TrailStore extends ChangeNotifier {
   String language = 'ru';
   String currency = 'KGS';
   String? _token;
+  String? _expectedAccountId;
   Json? state;
   bool busy = false;
   String? error;
@@ -411,6 +413,27 @@ class TrailStore extends ChangeNotifier {
       account['id'] is String &&
       (account['id'] as String).trim().isNotEmpty;
 
+  static ({String token, String accountId})? _decodeSession(String value) {
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is! Map ||
+          decoded['version'] is! int ||
+          decoded['version'] != 1 ||
+          decoded['token'] is! String ||
+          (decoded['token'] as String).trim().isEmpty ||
+          decoded['accountId'] is! String ||
+          (decoded['accountId'] as String).trim().isEmpty) {
+        return null;
+      }
+      return (
+        token: decoded['token'] as String,
+        accountId: decoded['accountId'] as String,
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
   Future<void> _refresh() async {
     late final Json next;
     try {
@@ -418,6 +441,7 @@ class TrailStore extends ChangeNotifier {
     } on SnapshotSessionRejected {
       final hadToken = _token != null;
       _token = null;
+      _expectedAccountId = null;
       _quotedSession = null;
       _historySession = null;
       state = null;
@@ -425,13 +449,14 @@ class TrailStore extends ChangeNotifier {
       rethrow;
     }
     final account = next['user'];
-    final previousId = user?['id'];
+    final previousId = _expectedAccountId;
     if (account != null &&
         (!_validClientAccount(account) ||
             _token == null ||
-            (previousId != null && account['id'] != previousId))) {
+            previousId == null || account['id'] != previousId)) {
       final hadToken = _token != null;
       _token = null;
+      _expectedAccountId = null;
       _quotedSession = null;
       _historySession = null;
       state = null;
@@ -442,6 +467,7 @@ class TrailStore extends ChangeNotifier {
     if (bookingHistorySession == null) _historySession = null;
     if (user == null && _token != null) {
       _token = null;
+      _expectedAccountId = null;
       _quotedSession = null;
       _historySession = null;
       await _blockCachedSession();
@@ -487,12 +513,24 @@ class TrailStore extends ChangeNotifier {
       stage = 'secure-storage';
       _startupEvidence(stage);
       _token = null;
+      _expectedAccountId = null;
       _quotedSession = null;
       _historySession = null;
       state = null;
       final intent = await prefs.getString(_logoutIntentKey);
       if (intent == null || intent == 'active') {
-        _token = await storage.read(key: _sessionKey);
+        final cached = await storage.read(key: _sessionKey);
+        if (cached != null) {
+          final session = _decodeSession(cached);
+          // Raw legacy tokens have no trusted account binding. Require a
+          // fresh login rather than accepting whichever identity is returned.
+          if (intent != 'active' || session == null) {
+            await _blockCachedSession();
+          } else {
+            _token = session.token;
+            _expectedAccountId = session.accountId;
+          }
+        }
       }
       stage = 'snapshot';
       _startupEvidence(stage);
@@ -540,10 +578,26 @@ class TrailStore extends ChangeNotifier {
     if (!_validClientAccount(account)) {
       throw const TrailError('forbidden');
     }
-    await storage.write(key: _sessionKey, value: token);
-    await prefs.setString(_logoutIntentKey, 'active');
+    final accountId = account['id'] as String;
+    // Store identity and token in one secure record. A partially completed
+    // login must not expose the new session or leave it restorable.
+    _token = null;
+    _expectedAccountId = null;
     _quotedSession = null;
+    _historySession = null;
+    state = null;
+    await prefs.setString(_logoutIntentKey, 'blocked');
+    await storage.write(
+      key: _sessionKey,
+      value: jsonEncode({
+        'version': 1,
+        'token': token,
+        'accountId': accountId,
+      }),
+    );
+    await prefs.setString(_logoutIntentKey, 'active');
     _token = token;
+    _expectedAccountId = accountId;
     state = next;
     _bindBookingHistory();
   });
@@ -554,6 +608,7 @@ class TrailStore extends ChangeNotifier {
     _historySession = null;
     _quotedSession = null;
     _token = null;
+    _expectedAccountId = null;
     state = null;
     notifyListeners();
     // Failure of any one operation must not skip the other two. The intent
