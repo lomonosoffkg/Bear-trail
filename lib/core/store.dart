@@ -389,6 +389,10 @@ class TrailStore extends ChangeNotifier {
 
   String get _sessionKey => demo ? 'bear_demo_token' : 'bear_api_token_$apiUrl';
 
+  // Non-secret logout intent, independent of the secure token store. Keep it
+  // until an explicit, verified login succeeds. Missing means legacy install.
+  String get _logoutIntentKey => '${_sessionKey}_logout_intent';
+
   Future<void> _refresh() async {
     final next = await gateway.call('snapshot', {}, _token);
     final account = next['user'];
@@ -448,7 +452,14 @@ class TrailStore extends ChangeNotifier {
       currency = await prefs.getString('currency') == 'USD' ? 'USD' : 'KGS';
       stage = 'secure-storage';
       _startupEvidence(stage);
-      _token = await storage.read(key: _sessionKey);
+      _token = null;
+      _quotedSession = null;
+      _historySession = null;
+      state = null;
+      final intent = await prefs.getString(_logoutIntentKey);
+      if (intent == null || intent == 'active') {
+        _token = await storage.read(key: _sessionKey);
+      }
       stage = 'snapshot';
       _startupEvidence(stage);
       await _refresh();
@@ -496,6 +507,7 @@ class TrailStore extends ChangeNotifier {
       throw const TrailError('forbidden');
     }
     await storage.write(key: _sessionKey, value: token);
+    await prefs.setString(_logoutIntentKey, 'active');
     _quotedSession = null;
     _token = token;
     state = next;
@@ -510,8 +522,25 @@ class TrailStore extends ChangeNotifier {
     _token = null;
     state = null;
     notifyListeners();
-    await storage.delete(key: _sessionKey);
-    await gateway.call('logout', {}, token);
+    // Failure of any one operation must not skip the other two. The intent
+    // prevents accidental restoration if deletion and remote logout fail.
+    var failed = false;
+    try {
+      await prefs.setString(_logoutIntentKey, 'blocked');
+    } catch (_) {
+      failed = true;
+    }
+    try {
+      await storage.delete(key: _sessionKey);
+    } catch (_) {
+      failed = true;
+    }
+    try {
+      await gateway.call('logout', {}, token);
+    } catch (_) {
+      failed = true;
+    }
+    if (failed) throw const TrailError('networkError');
     await _refresh();
   });
 

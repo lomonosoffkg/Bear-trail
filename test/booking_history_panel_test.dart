@@ -29,6 +29,16 @@ class _Gateway implements Gateway {
 }
 
 class _Preferences implements SharedPreferencesAsync {
+  final values = <String, String>{};
+
+  @override
+  Future<String?> getString(String key) async => values[key];
+
+  @override
+  Future<void> setString(String key, String value) async {
+    values[key] = value;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -1,0 +1,163 @@
+import 'package:bear_trail/core/engine.dart';
+import 'package:bear_trail/core/gateway.dart';
+import 'package:bear_trail/core/store.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Prefs implements SharedPreferencesAsync {
+  final values = <String, String>{};
+  bool failWrite = false;
+  bool failRead = false;
+
+  @override
+  Future<String?> getString(String key) async {
+    if (failRead && key.endsWith('_logout_intent')) {
+      throw StateError('synthetic_preferences_read_failure');
+    }
+    return values[key];
+  }
+
+  @override
+  Future<void> setString(String key, String value) async {
+    if (failWrite) throw StateError('synthetic_preferences_write_failure');
+    values[key] = value;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Storage implements FlutterSecureStorage {
+  final values = <String, String>{};
+  bool failDelete = false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    final key = invocation.namedArguments[#key] as String;
+    if (invocation.memberName == #read) {
+      return Future<String?>.value(values[key]);
+    }
+    if (invocation.memberName == #write) {
+      values[key] = invocation.namedArguments[#value] as String;
+      return Future<void>.value();
+    }
+    if (invocation.memberName == #delete) {
+      if (failDelete) {
+        return Future<void>.error(StateError('synthetic_delete_failure'));
+      }
+      values.remove(key);
+      return Future<void>.value();
+    }
+    return super.noSuchMethod(invocation);
+  }
+}
+
+class _Gateway implements Gateway {
+  int logouts = 0;
+  int logins = 0;
+  bool failLogout = false;
+  String? current;
+  final snapshots = <String?>[];
+
+  @override
+  Future<Json> call(
+    String action, [
+    Json input = const {},
+    String? token,
+  ]) async {
+    if (action == 'login') {
+      current = 'synthetic-session-${++logins}';
+      return {'token': current};
+    }
+    if (action == 'logout') {
+      logouts++;
+      expect(token, current);
+      if (failLogout) throw StateError('synthetic_network_failure');
+      current = null;
+      return {};
+    }
+    if (action == 'snapshot') {
+      snapshots.add(token);
+      return {
+        'user': token != null && token == current
+            ? {'id': 'fixture', 'role': 'client'}
+            : null,
+      };
+    }
+    throw StateError('unexpected_fixture_call');
+  }
+}
+
+void main() {
+  for (final remoteFails in [false, true]) {
+    test('failed delete, remote failure=$remoteFails', () async {
+      final prefs = _Prefs();
+      final storage = _Storage();
+      final gateway = _Gateway()..failLogout = remoteFails;
+      TrailStore fresh() => TrailStore(
+        gateway: gateway,
+        prefs: prefs,
+        storage: storage,
+        bookingHistoryTransportFactory: (_, _) => (action, input) async => {},
+      );
+      final store = fresh();
+      addTearDown(store.dispose);
+      expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
+      final session = store.bookingHistorySession;
+      expect(session, isNotNull);
+      storage.failDelete = true;
+      expect(await store.logout(), isFalse);
+      expect(gateway.logouts, 1);
+      expect(store.user, isNull);
+      expect(store.bookingHistorySession, isNull);
+      expect(storage.values.values.single, 'synthetic-session-1');
+
+      final restored = fresh();
+      addTearDown(restored.dispose);
+      expect(await restored.initialize(), isTrue);
+      expect(gateway.snapshots.last, isNull);
+      expect(restored.user, isNull);
+      expect(restored.bookingHistorySession, isNull);
+
+      storage.failDelete = false;
+      gateway.failLogout = false;
+      expect(await restored.authenticate('fixture@example.invalid', 'test'), isTrue);
+      final next = fresh();
+      addTearDown(next.dispose);
+      expect(await next.initialize(), isTrue);
+      expect(gateway.snapshots.last, 'synthetic-session-2');
+      expect(next.user?['id'], 'fixture');
+    });
+  }
+
+  test('failed intent write still attempts deletion and remote logout', () async {
+    final prefs = _Prefs();
+    final storage = _Storage();
+    final gateway = _Gateway();
+    final store = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+    addTearDown(store.dispose);
+    expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
+    prefs.failWrite = true;
+    expect(await store.logout(), isFalse);
+    expect(storage.values, isEmpty);
+    expect(gateway.logouts, 1);
+    expect(store.user, isNull);
+  });
+
+  test('unreadable logout intent never submits a cached token', () async {
+    final prefs = _Prefs();
+    final storage = _Storage();
+    final gateway = _Gateway();
+    final store = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+    addTearDown(store.dispose);
+    expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
+    final count = gateway.snapshots.length;
+    prefs.failRead = true;
+    final restored = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+    addTearDown(restored.dispose);
+    expect(await restored.initialize(), isFalse);
+    expect(restored.user, isNull);
+    expect(gateway.snapshots, hasLength(count));
+  });
+}
