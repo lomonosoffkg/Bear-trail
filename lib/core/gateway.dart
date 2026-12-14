@@ -16,6 +16,12 @@ void _requireClientAction(String action) {
   }
 }
 
+// Only an authenticated snapshot HTTP 401 is classified as session rejection.
+// Other actions, HTTP failures and application error strings do not imply it.
+class SnapshotSessionRejected extends TrailError {
+  const SnapshotSessionRejected() : super('forbidden');
+}
+
 abstract class Gateway {
   Future<Json> call(String action, [Json input = const {}, String? token]);
 }
@@ -103,6 +109,17 @@ class ApiGateway implements Gateway {
     if (token != null) request.headers.set('Authorization', 'Bearer $token');
     request.write(jsonEncode({'action': action, 'input': input}));
     final response = await request.close().timeout(const Duration(seconds: 20));
+    if (action == 'snapshot' &&
+        token != null &&
+        response.statusCode == HttpStatus.unauthorized) {
+      // Status is authoritative even for an empty or non-JSON error body.
+      try {
+        await response.drain<void>().timeout(const Duration(seconds: 20));
+      } catch (_) {
+        // A broken error body must not preserve an already rejected session.
+      }
+      throw const SnapshotSessionRejected();
+    }
     final body = await response
         .transform(utf8.decoder)
         .join()

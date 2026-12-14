@@ -60,6 +60,7 @@ class _Gateway implements Gateway {
   bool failLogout = false;
   String? current;
   String? snapshotRole = 'client';
+  TrailError? snapshotError;
   final snapshots = <String?>[];
 
   @override
@@ -81,6 +82,8 @@ class _Gateway implements Gateway {
     }
     if (action == 'snapshot') {
       snapshots.add(token);
+      final error = snapshotError;
+      if (error != null && token != null) throw error;
       return {
         'user': token != null && token == current && snapshotRole != null
             ? {'id': 'fixture', 'role': snapshotRole}
@@ -192,6 +195,54 @@ void main() {
     expect(await store.refresh(), isFalse);
     expect(storage.values, isEmpty);
     expect(store.user, isNull);
+  });
+
+  test('authenticated snapshot 401 blocks restoration after delete failure', () async {
+    final prefs = _Prefs();
+    final storage = _Storage();
+    final gateway = _Gateway();
+    TrailStore fresh() => TrailStore(
+      gateway: gateway,
+      prefs: prefs,
+      storage: storage,
+      bookingHistoryTransportFactory: (_, _) => (action, input) async => {},
+    );
+    final store = fresh();
+    addTearDown(store.dispose);
+    expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
+    expect(store.bookingHistorySession, isNotNull);
+    storage.failDelete = true;
+    gateway.snapshotError = const SnapshotSessionRejected();
+    expect(await store.refresh(), isFalse);
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    expect(storage.values.values.single, 'synthetic-session-1');
+
+    gateway.snapshotError = null;
+    final restored = fresh();
+    addTearDown(restored.dispose);
+    expect(await restored.initialize(), isTrue);
+    expect(gateway.snapshots.last, isNull);
+    expect(restored.user, isNull);
+  });
+
+  test('transient snapshot error does not persist a logout intent', () async {
+    final prefs = _Prefs();
+    final storage = _Storage();
+    final gateway = _Gateway();
+    final store = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+    addTearDown(store.dispose);
+    expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
+    gateway.snapshotError = const TrailError('networkError');
+    expect(await store.refresh(), isFalse);
+    expect(storage.values.values.single, 'synthetic-session-1');
+
+    gateway.snapshotError = null;
+    final restored = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
+    addTearDown(restored.dispose);
+    expect(await restored.initialize(), isTrue);
+    expect(gateway.snapshots.last, 'synthetic-session-1');
+    expect(restored.user?['id'], 'fixture');
   });
 
   test('unreadable logout intent never submits a cached token', () async {

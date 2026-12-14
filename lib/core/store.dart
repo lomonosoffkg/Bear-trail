@@ -404,7 +404,18 @@ class TrailStore extends ChangeNotifier {
   }
 
   Future<void> _refresh() async {
-    final next = await gateway.call('snapshot', {}, _token);
+    late final Json next;
+    try {
+      next = await gateway.call('snapshot', {}, _token);
+    } on SnapshotSessionRejected {
+      final hadToken = _token != null;
+      _token = null;
+      _quotedSession = null;
+      _historySession = null;
+      state = null;
+      if (hadToken) await _blockCachedSession();
+      rethrow;
+    }
     final account = next['user'];
     if (account != null && (account is! Map || account['role'] != 'client')) {
       final hadToken = _token != null;
