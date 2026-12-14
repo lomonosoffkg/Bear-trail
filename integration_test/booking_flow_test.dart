@@ -138,6 +138,47 @@ void main() {
     expect(replacement['total'], 31500);
     expect(tester.takeException(), isNull);
     debugPrint('BT_BOOKING_FLOW: same dates successfully rebooked through UI');
+
+    // Verify the actual platform secure-storage plugin, not a mocked channel.
+    // Never put token values into test expectations or diagnostic logs.
+    const demoKey = 'bear_demo_token';
+    final persisted = await store.storage.read(key: demoKey);
+    expect(persisted?.isNotEmpty == true, isTrue);
+
+    final restored = TrailStore(
+      gateway: DemoGateway(store.prefs),
+      prefs: store.prefs,
+    );
+    try {
+      expect(await restored.initialize(), isTrue);
+      expect(restored.user?['role'], 'client');
+      expect(restored.user?['id'] == store.user?['id'], isTrue);
+      expect(restored.orders, hasLength(2));
+    } finally {
+      restored.dispose();
+    }
+    debugPrint('BT_SECURE_STORAGE: fresh store restored demo session');
+
+    expect(await store.logout(), isTrue);
+    expect(store.user, isNull);
+    expect(store.orders, isEmpty);
+    expect(await store.storage.containsKey(key: demoKey), isFalse);
+
+    final anonymous = TrailStore(
+      gateway: DemoGateway(store.prefs),
+      prefs: store.prefs,
+    );
+    try {
+      expect(await anonymous.initialize(), isTrue);
+      expect(anonymous.user, isNull);
+      expect(anonymous.orders, isEmpty);
+      expect(anonymous.cars, hasLength(4));
+    } finally {
+      anonymous.dispose();
+    }
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    debugPrint('BT_SECURE_STORAGE: logout cleared key; no session restored');
   });
 }
 
