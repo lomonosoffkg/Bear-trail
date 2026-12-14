@@ -7,12 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _Prefs implements SharedPreferencesAsync {
   final values = <String, String>{};
-  bool failWrite = false;
-  bool failRead = false;
+  final failures = <String, bool>{};
 
   @override
   Future<String?> getString(String key) async {
-    if (failRead && key.endsWith('_logout_intent')) {
+    if (failures['read'] == true && key.endsWith('_logout_intent')) {
       throw StateError('synthetic_preferences_read_failure');
     }
     return values[key];
@@ -20,7 +19,9 @@ class _Prefs implements SharedPreferencesAsync {
 
   @override
   Future<void> setString(String key, String value) async {
-    if (failWrite) throw StateError('synthetic_preferences_write_failure');
+    if (failures['write'] == true) {
+      throw StateError('synthetic_preferences_write_failure');
+    }
     values[key] = value;
   }
 
@@ -138,7 +139,7 @@ void main() {
     final store = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
     addTearDown(store.dispose);
     expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
-    prefs.failWrite = true;
+    prefs.failures['write'] = true;
     expect(await store.logout(), isFalse);
     expect(storage.values, isEmpty);
     expect(gateway.logouts, 1);
@@ -153,7 +154,7 @@ void main() {
     addTearDown(store.dispose);
     expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
     final count = gateway.snapshots.length;
-    prefs.failRead = true;
+    prefs.failures['read'] = true;
     final restored = TrailStore(gateway: gateway, prefs: prefs, storage: storage);
     addTearDown(restored.dispose);
     expect(await restored.initialize(), isFalse);
