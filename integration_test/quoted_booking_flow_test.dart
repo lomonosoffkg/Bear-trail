@@ -1,0 +1,239 @@
+import 'dart:io';
+
+import 'package:bear_trail/core/booking_recovery.dart';
+import 'package:bear_trail/core/engine.dart';
+import 'package:bear_trail/core/gateway.dart';
+import 'package:bear_trail/core/quoted_booking.dart';
+import 'package:bear_trail/core/store.dart';
+import 'package:bear_trail/features/profile.dart';
+import 'package:bear_trail/main.dart' as app;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'booking_flow_test.dart' as helpers;
+
+// This transport is intentionally in-process. It exercises the actual root
+// widget and both client factories, not a deployed booking or identity API.
+class Fixture implements Gateway {
+  static const account = 'quoted-ci-account';
+  static const token = 'quoted-ci-session';
+  static const daily = 1050025;
+  static const total = daily * 3;
+  final actions = <String>[];
+  final catalog = TrailEngine.seed();
+  BookingJson? quote;
+  BookingJson? reservation;
+  bool active = false;
+
+  @override
+  Future<Json> call(
+    String action, [
+    Json input = const {},
+    String? session,
+  ]) async {
+    switch (action) {
+      case 'login':
+        expect(input['email'], 'quoted@example.invalid');
+        expect(input['password'], 'synthetic-fixture');
+        active = true;
+        return {'token': token};
+      case 'snapshot':
+        return {
+          'cars': catalog['cars'],
+          'settings': catalog['settings'],
+          'orders': <Json>[],
+          'user': active && session == token
+              ? {'id': account, 'role': 'client'}
+              : null,
+        };
+      case 'availability':
+        return {'ranges': <Json>[]};
+      case 'logout':
+        expect(session, token);
+        active = false;
+        return {};
+      default:
+        fail('Unexpected legacy gateway action: $action');
+    }
+  }
+
+  BookingTransport bind(String id, String session) {
+    expect(id, account);
+    expect(session, token);
+    return send;
+  }
+
+  Future<BookingJson> send(String action, BookingJson input) async {
+    expect(active, isTrue);
+    actions.add(action);
+    switch (action) {
+      case 'quoteRental':
+        expect(input['carId'], '1');
+        expect(input.containsKey('routeId'), isFalse);
+        expect(reservation, isNull);
+        quote = Map<String, dynamic>.of(input);
+        return {
+          'id': input['id'],
+          'dailyRateMinor': daily,
+          'totalMinor': total,
+          'currency': 'KGS',
+          'policyRevision': 1,
+          'expiresAt': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300,
+        };
+      case 'reserveRental':
+        expect(input, {
+          ...quote!,
+          'acceptedTotalMinor': total,
+          'acceptedCurrency': 'KGS',
+        });
+        expect(reservation, isNull);
+        reservation = {
+          ...quote!,
+          'routeId': null,
+          'platform': Platform.isIOS ? 'ios' : 'android',
+          'status': 'pending',
+          'dailyRateMinor': daily,
+          'totalMinor': total,
+          'currency': 'KGS',
+          'cancelledAt': null,
+        };
+        return {'accepted': true};
+      case 'listReservations':
+        expect(input, {'cursor': null});
+        return {
+          'rows': [Map<String, dynamic>.of(reservation!)],
+          'nextCursor': null,
+        };
+      case 'getReservation':
+        expect(input, {'id': reservation!['id']});
+        return Map<String, dynamic>.of(reservation!);
+      case 'cancelReservation':
+        expect(input, {'id': reservation!['id']});
+        expect(reservation!['status'], 'pending');
+        reservation!['status'] = 'cancelled';
+        reservation!['cancelledAt'] = DateTime.now().millisecondsSinceEpoch;
+        throw StateError('synthetic_lost_cancel_reply');
+      default:
+        fail('Unexpected booking transport action: $action');
+    }
+  }
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  WidgetController.hitTestWarningShouldBeFatal = true;
+
+  testWidgets('quoted rental and history share the authenticated booking', (
+    tester,
+  ) async {
+    expect(kDebugMode, isTrue);
+    expect(const bool.fromEnvironment('BEAR_CI_INTEGRATION'), isTrue);
+    expect(apiUrl, isEmpty);
+    expect(Platform.isAndroid || Platform.isIOS, isTrue);
+    final fixture = Fixture();
+    final prefs = SharedPreferencesAsync();
+    final store = TrailStore(
+      gateway: fixture,
+      prefs: prefs,
+      quotedBookingFactory: (id, token) => BookingRecoveryJournal.secure(
+        client: QuotedBookingClient(fixture.bind(id, token)),
+        accountId: id,
+        environment: 'isolated-native-ci',
+        storage: const FlutterSecureStorage(),
+      ),
+      bookingHistoryTransportFactory: fixture.bind,
+    );
+    addTearDown(store.dispose);
+    expect(await store.storage.containsKey(key: 'bear_api_token_'), isFalse);
+    expect(await store.initialize(), isTrue);
+    expect(store.user, isNull);
+    expect(store.demo, isFalse);
+    expect(
+      await store.authenticate('quoted@example.invalid', 'synthetic-fixture'),
+      isTrue,
+    );
+    expect(store.bookingHistorySession, isNotNull);
+    await tester.pumpWidget(app.BearTrail(store: store));
+    await tester.pumpAndSettle();
+
+    final today = DateTime.now().toUtc().add(const Duration(hours: 6));
+    final start = TrailEngine.dateKey(
+      DateTime.utc(today.year, today.month + 1, 10),
+    );
+    final end = TrailEngine.dateKey(
+      DateTime.utc(today.year, today.month + 1, 13),
+    );
+    await helpers.openFirstCar(tester, store);
+    await helpers.chooseDates(tester, store, start, end);
+    final book = find.widgetWithText(FilledButton, store.t('book'));
+    await helpers.scrollToVehicleControl(tester, book);
+    await tester.tap(book);
+    await tester.pumpAndSettle();
+    expect(fixture.actions, ['quoteRental']);
+    expect(fixture.quote!['startDay'], start);
+    expect(fixture.quote!['endDay'], end);
+    expect(fixture.reservation, isNull);
+    expect(find.text('31500.75 KGS'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('quoted-server-confirm')));
+    await tester.pumpAndSettle();
+    expect(fixture.actions, ['quoteRental', 'reserveRental', 'getReservation']);
+    expect(fixture.reservation!['status'], 'pending');
+    expect(find.text(store.t('booked')), findsOneWidget);
+    await tester.tap(find.text(store.t('quoteResultSeen')));
+    await helpers.waitUntil(tester, () => !store.busy);
+    debugPrint('BT_QUOTED_FLOW: exact server quote accepted and reserved');
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text(store.t('orders')),
+      ),
+    );
+    await helpers.waitUntil(tester, () => !store.busy);
+    Future<void> tapHistory(String key) async {
+      final control = find.byKey(Key(key));
+      await helpers.scrollToControl(tester, control, find.byType(OrdersView));
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+
+    await tapHistory('history-load');
+    final id = fixture.reservation!['id'];
+    expect(find.textContaining('31500.75 KGS'), findsOneWidget);
+    await tapHistory('history-select-$id');
+    expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
+    await tapHistory('history-inspect');
+    expect(fixture.actions.last, 'getReservation');
+    await tapHistory('history-confirm-cancel');
+    expect(fixture.reservation!['status'], 'cancelled');
+    expect(find.text(store.t('historyCheckAgain')), findsOneWidget);
+    expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
+    await tapHistory('history-inspect');
+    expect(fixture.actions.last, 'getReservation');
+    expect(
+      fixture.actions.where((a) => a == 'cancelReservation'),
+      hasLength(1),
+    );
+    expect(find.textContaining(store.t('cancelled')), findsOneWidget);
+    expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
+    debugPrint('BT_QUOTED_FLOW: lost cancellation reply reconciled read-only');
+
+    final priorSession = store.bookingHistorySession!;
+    expect(await store.logout(), isTrue);
+    await tester.pumpAndSettle();
+    expect(store.bookingHistorySession, isNull);
+    expect(find.byKey(const Key('history-load')), findsNothing);
+    expect(find.textContaining('31500.75 KGS'), findsNothing);
+    await expectLater(store.loadBookingHistory(priorSession), throwsStateError);
+    expect(await store.storage.containsKey(key: 'bear_api_token_'), isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    debugPrint('BT_QUOTED_FLOW: logout invalidated open history');
+  });
+}
