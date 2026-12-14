@@ -403,6 +403,14 @@ class TrailStore extends ChangeNotifier {
     }
   }
 
+  // A client identity must have a stable, nonblank account ID. Never
+  // treat a guest response or a different account as the current session.
+  static bool _validClientAccount(Object? account) =>
+      account is Map &&
+      account['role'] == 'client' &&
+      account['id'] is String &&
+      (account['id'] as String).trim().isNotEmpty;
+
   Future<void> _refresh() async {
     late final Json next;
     try {
@@ -417,7 +425,11 @@ class TrailStore extends ChangeNotifier {
       rethrow;
     }
     final account = next['user'];
-    if (account != null && (account is! Map || account['role'] != 'client')) {
+    final previousId = user?['id'];
+    if (account != null &&
+        (!_validClientAccount(account) ||
+            _token == null ||
+            (previousId != null && account['id'] != previousId))) {
       final hadToken = _token != null;
       _token = null;
       _quotedSession = null;
@@ -525,7 +537,7 @@ class TrailStore extends ChangeNotifier {
     }
     final next = await gateway.call('snapshot', {}, token);
     final account = next['user'];
-    if (account is! Map || account['role'] != 'client') {
+    if (!_validClientAccount(account)) {
       throw const TrailError('forbidden');
     }
     await storage.write(key: _sessionKey, value: token);

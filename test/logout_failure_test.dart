@@ -60,6 +60,8 @@ class _Gateway implements Gateway {
   bool failLogout = false;
   String? current;
   String? snapshotRole = 'client';
+  Object? snapshotId = 'fixture';
+  bool guestReturnsAccount = false;
   TrailError? snapshotError;
   final snapshots = <String?>[];
 
@@ -85,8 +87,10 @@ class _Gateway implements Gateway {
       final error = snapshotError;
       if (error != null && token != null) throw error;
       return {
-        'user': token != null && token == current && snapshotRole != null
-            ? {'id': 'fixture', 'role': snapshotRole}
+        'user': ((token != null && token == current) ||
+                    (token == null && guestReturnsAccount)) &&
+                snapshotRole != null
+            ? {'id': snapshotId, 'role': snapshotRole}
             : null,
       };
     }
@@ -243,6 +247,68 @@ void main() {
     expect(await restored.initialize(), isTrue);
     expect(gateway.snapshots.last, 'synthetic-session-1');
     expect(restored.user?['id'], 'fixture');
+  });
+
+  for (final id in <Object?>[null, '', ' ', 123, 'different-account']) {
+    test('snapshot rejects invalid or changed account ID: $id', () async {
+      final prefs = _Prefs();
+      final storage = _Storage();
+      final gateway = _Gateway();
+      TrailStore fresh() => TrailStore(
+        gateway: gateway,
+        prefs: prefs,
+        storage: storage,
+        bookingHistoryTransportFactory: (_, _) => (action, input) async => {},
+      );
+      final store = fresh();
+      addTearDown(store.dispose);
+      expect(await store.authenticate('fixture@example.invalid', 'test'), isTrue);
+      expect(store.bookingHistorySession, isNotNull);
+      gateway.snapshotId = id;
+      storage.failDelete = true;
+      expect(await store.refresh(), isFalse);
+      expect(store.user, isNull);
+      expect(store.state, isNull);
+      expect(store.bookingHistorySession, isNull);
+      expect(storage.values.values.single, 'synthetic-session-1');
+
+      gateway.snapshotId = 'fixture';
+      final restored = fresh();
+      addTearDown(restored.dispose);
+      expect(await restored.initialize(), isTrue);
+      expect(gateway.snapshots.last, isNull);
+      expect(restored.user, isNull);
+    });
+  }
+
+  test('guest snapshot cannot establish a client account', () async {
+    final gateway = _Gateway()..guestReturnsAccount = true;
+    final storage = _Storage();
+    final store = TrailStore(
+      gateway: gateway,
+      prefs: _Prefs(),
+      storage: storage,
+    );
+    addTearDown(store.dispose);
+    expect(await store.initialize(), isFalse);
+    expect(store.error, 'forbidden');
+    expect(store.state, isNull);
+    expect(store.user, isNull);
+    expect(storage.values, isEmpty);
+  });
+
+  test('login rejects account without a stable ID before persisting token', () async {
+    final storage = _Storage();
+    final store = TrailStore(
+      gateway: _Gateway()..snapshotId = null,
+      prefs: _Prefs(),
+      storage: storage,
+    );
+    addTearDown(store.dispose);
+    expect(await store.authenticate('fixture@example.invalid', 'test'), isFalse);
+    expect(store.error, 'forbidden');
+    expect(store.user, isNull);
+    expect(storage.values, isEmpty);
   });
 
   test('unreadable logout intent never submits a cached token', () async {
