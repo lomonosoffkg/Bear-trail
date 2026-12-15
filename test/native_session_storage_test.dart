@@ -7,15 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Prefs implements SharedPreferencesAsync {
+  _Prefs(this.ignoreWrites);
+
   final values = <String, String>{};
-  bool ignoreWrites = false;
+  final bool Function() ignoreWrites;
 
   @override
   Future<String?> getString(String key) async => values[key];
 
   @override
   Future<void> setString(String key, String value) async {
-    if (!ignoreWrites) values[key] = value;
+    if (!ignoreWrites()) values[key] = value;
   }
 
   @override
@@ -48,7 +50,8 @@ class _Secure implements FlutterSecureStorage {
 }
 
 class _Fixture {
-  final prefs = _Prefs();
+  bool ignorePreferenceWrites = false;
+  late final prefs = _Prefs(() => ignorePreferenceWrites);
   final secure = _Secure();
   int now = 1000;
   int verifies = 0;
@@ -166,9 +169,9 @@ void main() {
   test('silent marker and record write failures are detected', () async {
     final f = _Fixture();
     final owner = f.fresh();
-    f.prefs.ignoreWrites = true;
+    f.ignorePreferenceWrites = true;
     await expectLater(owner.blockRestore(), throwsStateError);
-    f.prefs.ignoreWrites = false;
+    f.ignorePreferenceWrites = false;
     await owner.blockRestore();
     f.secure.ignoreWrites = true;
     await expectLater(owner.saveRecord(f.initial), throwsStateError);
