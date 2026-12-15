@@ -610,6 +610,27 @@ class TrailStore extends ChangeNotifier {
     }
   }
 
+  /// Explicit rotation through the store, so a verified successor replaces
+  /// all old UI/booking handles only after the matching server snapshot.
+  /// No automatic retry, and no legacy/demo fallback.
+  Future<bool> rotateNativeSession() => _run(() async {
+    final owner = _owner;
+    final handle = _nativeHandle;
+    if (owner == null || handle == null || !owner.isCurrent(handle)) {
+      throw const TrailError('forbidden');
+    }
+    _expiryTimer?.cancel();
+    _historySession = null;
+    _quotedSession = null;
+    _nativeHandle = null;
+    _token = null;
+    state = null;
+    final rotation = owner.rotate(handle);
+    if (!_disposed) notifyListeners();
+    final successor = await rotation;
+    await _nativeSnapshot(owner, successor);
+  });
+
   Future<bool> refresh() => _run(_refresh);
 
   // Debug CI evidence contains only a stage, exception type/code and car count.

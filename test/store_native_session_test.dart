@@ -70,6 +70,10 @@ class _Fixture implements Gateway {
   int now = 1000;
   int reads = 0;
   String snapshotId = 'fixture';
+  String? rotatedToken;
+  Completer<String>? rotationReply;
+  final rotationStarted = Completer<void>();
+  String get activeToken => rotatedToken ?? record.token;
   late NativeSessionOwner owner;
 
   @override
@@ -79,7 +83,7 @@ class _Fixture implements Gateway {
     String? token,
   ]) async {
     expect(action, 'snapshot');
-    if (token != null) expect(token, record.token);
+    if (token != null) expect(token, activeToken);
     return {
       'user': token == null ? null : {'id': snapshotId, 'role': 'client'},
     };
@@ -98,7 +102,14 @@ class _Fixture implements Gateway {
         verified.add(token);
         return record.accountId;
       },
-      rotateToken: (_, {required expiresAt}) async => fail('Unexpected rotation'),
+      rotateToken: (token, {required expiresAt}) async {
+        expect(token, record.token);
+        expect(expiresAt, record.expiresAt);
+        final reply = rotationReply;
+        if (reply == null) throw StateError('unexpected_rotation');
+        rotationStarted.complete();
+        return rotatedToken = await reply.future;
+      },
       revokeToken: (token) async => revoked.add(token),
     );
     return TrailStore(
@@ -133,7 +144,7 @@ class _Fixture implements Gateway {
       ),
       bookingHistoryTransportFactory: (id, token) => (action, input) {
         expect(id, record.accountId);
-        expect(token, record.token);
+        expect(token, activeToken);
         expect(action, 'listReservations');
         reads++;
         return history.future;
@@ -216,6 +227,54 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(f.secure.values, isEmpty);
     expect(f.revoked, [f.record.token]);
+  });
+
+  test('rotation rebinds history and rejects a late old-session reply', () async {
+    final f = _Fixture()..rotationReply = Completer<String>();
+    final store = await f.login();
+    addTearDown(store.dispose);
+    final old = store.bookingHistorySession!;
+    final pending = store.loadBookingHistory(old);
+    final rejected = expectLater(pending, throwsStateError);
+    final rotation = store.rotateNativeSession();
+    await f.rotationStarted.future;
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    expect(f.owner.current, isNull);
+    f.history.complete({'rows': [], 'nextCursor': null});
+    await rejected;
+    final successor = List.filled(64, 'b').join();
+    f.rotationReply!.complete(successor);
+    expect(await rotation, isTrue);
+    expect(store.user?['id'], f.record.accountId);
+    expect(f.owner.current?.token, successor);
+    expect(f.owner.current?.expiresAt, f.record.expiresAt);
+    final next = store.bookingHistorySession!;
+    expect(identical(old, next), isFalse);
+    await expectLater(store.loadBookingHistory(old), throwsStateError);
+    await store.loadBookingHistory(next);
+    expect(f.reads, 2);
+    expect(await store.logout(), isTrue);
+    expect(f.revoked, [successor]);
+    expect(f.secure.values, isEmpty);
+  });
+
+  test('ambiguous rotation failure leaves no usable cached session', () async {
+    final f = _Fixture()..rotationReply = Completer<String>();
+    final store = await f.login();
+    addTearDown(store.dispose);
+    final old = store.bookingHistorySession!;
+    final rotation = store.rotateNativeSession();
+    await f.rotationStarted.future;
+    f.rotationReply!.completeError(StateError('lost_response'));
+    expect(await rotation, isFalse);
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    expect(f.owner.current, isNull);
+    expect(f.secure.values, isEmpty);
+    expect(f.revoked, [f.record.token]);
+    await expectLater(store.loadBookingHistory(old), throwsStateError);
+    expect(f.reads, 0);
   });
 
   test('logout discards a valid history reply already in flight', () async {

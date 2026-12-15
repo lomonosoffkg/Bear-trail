@@ -310,7 +310,7 @@ Future<void> main() async {
       final handle = owner.current;
       _require(handle != null, 'rotation_handle');
       _require(sessionStore.bookingHistorySession != null, 'rotation_history');
-      await owner.rotate(handle!);
+      await sessionStore.rotateNativeSession();
       throw StateError('unexpected_rotation_return');
     } else {
       _require(fixture.rotated && fixture.active, 'rotation_server_committed');
