@@ -12,7 +12,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Debug-only entry point, never selected by the ordinary application build.
-// The host stops and starts the same installed APK three times. The phase
+// The host stops and starts the same installed app three times. The phase
 // marker models a synthetic server fixture, not a production identity API.
 const _phaseKey = 'bear_cold_session_ci_phase';
 const _account = 'cold-ci-account';
@@ -76,10 +76,21 @@ class _Fixture implements Gateway {
   }
 }
 
+// The iOS host reads a PID-specific marker from the app container's tmp dir.
+// Only stage, PID and exception type are allowed in this diagnostic.
+void _report(String status) {
+  if (Platform.isIOS) {
+    File(
+      '${Directory.systemTemp.path}/beartrail-cold-session-$pid.txt',
+    ).writeAsStringSync(status, flush: true);
+  }
+  debugPrint(status);
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!kDebugMode ||
-      !Platform.isAndroid ||
+      !(Platform.isAndroid || Platform.isIOS) ||
       !const bool.fromEnvironment('BEAR_CI_COLD_SESSION') ||
       apiUrl.isNotEmpty) {
     throw StateError('cold_session_ci_only');
@@ -181,10 +192,10 @@ Future<void> main() async {
       await prefs.setString(_phaseKey, 'complete');
       _require(await prefs.getString(_phaseKey) == 'complete', 'phase_commit');
     }
-    debugPrint('BT_COLD_SESSION_PASS: $stage pid=$pid');
+    _report('BT_COLD_SESSION_PASS: $stage pid=$pid');
   } catch (error) {
     // No credentials, account data, or raw storage records in CI logs.
-    debugPrint('BT_COLD_SESSION_FAIL: $stage ${error.runtimeType}');
+    _report('BT_COLD_SESSION_FAIL: $stage ${error.runtimeType}');
   } finally {
     store?.dispose();
   }

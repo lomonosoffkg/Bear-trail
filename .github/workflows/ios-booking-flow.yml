@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'integration_test/**'
+      - 'tool/cold_session_probe.dart'
       - 'lib/**'
       - 'ios/**'
       - 'assets/**'
@@ -22,7 +23,7 @@ concurrency:
 jobs:
   booking:
     runs-on: macos-15-intel
-    timeout-minutes: 75
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,6 +61,7 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: dart format --output=none --set-exit-if-changed integration_test
       - run: flutter analyze --no-pub integration_test
+      - run: flutter analyze --no-pub tool/cold_session_probe.dart
       - name: Boot an available iPhone simulator
         timeout-minutes: 15
         shell: bash
@@ -117,6 +119,66 @@ jobs:
           grep -Fq 'BT_QUOTED_FLOW: lost cancellation reply reconciled read-only' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: logout invalidated open history' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           printf '### iOS booking flow\n\nPassed on an iPhone simulator with the real demo data, SharedPreferences and Keychain: catalog, date selection, customer login, three-day total, booking, cancellation, released availability and rebooking of the same dates.\n\nNo customer API or private GPX was used.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify session across three iOS processes
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/booking-flow"
+          flutter build ios --simulator --debug --no-pub \
+            --target tool/cold_session_probe.dart \
+            --dart-define=BEAR_CI_COLD_SESSION=true \
+            --dart-define=BEAR_API_URL=
+          app="$GITHUB_WORKSPACE/build/ios/iphonesimulator/Runner.app"
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          test "$bundle" = 'kg.beartrail.bearTrail'
+          xcrun simctl install "$BT_BOOKING_UDID" "$app"
+          data=$(xcrun simctl get_app_container "$BT_BOOKING_UDID" "$bundle" data)
+          test -d "$data/tmp"
+          previous_pid=''
+          for phase in login restore guest; do
+            if [ -n "$previous_pid" ]; then
+              xcrun simctl terminate "$BT_BOOKING_UDID" "$bundle"
+              for i in {1..30}; do
+                if ! kill -0 "$previous_pid" 2>/dev/null; then break; fi
+                sleep 1
+              done
+              if kill -0 "$previous_pid" 2>/dev/null; then
+                echo '::error::Previous probe process is still running'; exit 1
+              fi
+            fi
+            xcrun simctl launch --terminate-running-process "$BT_BOOKING_UDID" "$bundle" | tee "$evidence/cold-$phase-launch.txt"
+            probe_pid=$(awk -v bundle="$bundle:" '$1 == bundle && $2 ~ /^[0-9]+$/ {print $2}' "$evidence/cold-$phase-launch.txt")
+            [[ "$probe_pid" =~ ^[0-9]+$ ]]
+            test "$probe_pid" != "$previous_pid"
+            test "$(xcrun simctl get_app_container "$BT_BOOKING_UDID" "$bundle" data)" = "$data"
+            marker="$data/tmp/beartrail-cold-session-$probe_pid.txt"
+            expected="BT_COLD_SESSION_PASS: $phase pid=$probe_pid"
+            ok=0
+            for i in {1..90}; do
+              kill -0 "$probe_pid"
+              if [ -s "$marker" ]; then
+                status=$(cat "$marker")
+                case "$status" in
+                  "$expected")
+                    command=$(ps -p "$probe_pid" -o comm=)
+                    case "$command" in "$executable"|*/"$executable") ;; *) exit 1 ;; esac
+                    printf '%s\n' "$status" | tee -a "$evidence/cold-session.txt"
+                    ok=1; break ;;
+                  BT_COLD_SESSION_FAIL:*) printf '%s\n' "$status"; exit 1 ;;
+                esac
+              fi
+              sleep 1
+            done
+            test "$ok" = 1
+            previous_pid="$probe_pid"
+          done
+          test "$(wc -l < "$evidence/cold-session.txt" | tr -d ' ')" = 3
+          test "$(sed 's/.*pid=//' "$evidence/cold-session.txt" | sort -u | wc -l | tr -d ' ')" = 3
+          xcrun simctl terminate "$BT_BOOKING_UDID" "$bundle"
+          git diff --exit-code -- pubspec.yaml pubspec.lock
+          printf '### iOS cold session probe\n\nThree distinct process IDs, same installed app and data container, verified login, restore, logout and guest restart. Synthetic identity only.\n' >> "$GITHUB_STEP_SUMMARY"
       - name: Collect failure evidence from the disposable simulator
         if: failure() && env.BT_BOOKING_UDID != ''
         timeout-minutes: 3
