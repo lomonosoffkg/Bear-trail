@@ -119,7 +119,7 @@ jobs:
           grep -Fq 'BT_QUOTED_FLOW: lost cancellation reply reconciled read-only' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: logout invalidated open history' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           printf '### iOS booking flow\n\nPassed on an iPhone simulator with the real demo data, SharedPreferences and Keychain: catalog, date selection, customer login, three-day total, booking, cancellation, released availability and rebooking of the same dates.\n\nNo customer API or private GPX was used.\n' >> "$GITHUB_STEP_SUMMARY"
-      - name: Verify session across five iOS processes
+      - name: Verify session across seven iOS processes
         timeout-minutes: 20
         shell: bash
         run: |
@@ -137,7 +137,7 @@ jobs:
           data=$(xcrun simctl get_app_container "$BT_BOOKING_UDID" "$bundle" data)
           test -d "$data/tmp"
           previous_pid=''
-          for phase in login restore guest interrupt-save recover-blocked; do
+          for phase in login restore guest interrupt-save recover-blocked interrupt-rotate recover-rotation; do
             if [ -n "$previous_pid" ]; then
               xcrun simctl terminate "$BT_BOOKING_UDID" "$bundle"
               for i in {1..30}; do
@@ -174,11 +174,11 @@ jobs:
             test "$ok" = 1
             previous_pid="$probe_pid"
           done
-          test "$(wc -l < "$evidence/cold-session.txt" | tr -d ' ')" = 5
-          test "$(sed 's/.*pid=//' "$evidence/cold-session.txt" | sort -u | wc -l | tr -d ' ')" = 5
+          test "$(wc -l < "$evidence/cold-session.txt" | tr -d ' ')" = 7
+          test "$(sed 's/.*pid=//' "$evidence/cold-session.txt" | sort -u | wc -l | tr -d ' ')" = 7
           xcrun simctl terminate "$BT_BOOKING_UDID" "$bundle"
           git diff --exit-code -- pubspec.yaml pubspec.lock
-          printf '### iOS cold session probe\n\nFive distinct process IDs, same installed app and data container, verified login, restore, logout, guest restart, interrupted activation and blocked-record cleanup. Synthetic identity only.\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '### iOS cold session probe\n\nSeven distinct process IDs, same installed app and data container, verified login, restore, logout, guest restart, interrupted activation, blocked-record cleanup, and interrupted token rotation before reply. Synthetic identity only.\n' >> "$GITHUB_STEP_SUMMARY"
       - name: Collect failure evidence from the disposable simulator
         if: failure() && env.BT_BOOKING_UDID != ''
         timeout-minutes: 3

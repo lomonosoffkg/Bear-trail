@@ -13,27 +13,31 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Debug-only entry point, never selected by the ordinary application build.
-// The host stops and starts the same installed app five times. The phase
+// The host stops and starts the same installed app seven times. The phase
 // marker models a synthetic server fixture, not a production identity API.
 const _phaseKey = 'bear_cold_session_ci_phase';
 const _account = 'cold-ci-account';
 final _token = List.filled(64, 'c').join();
+final _successor = List.filled(64, 'd').join();
 
 void _require(bool condition, String code) {
   if (!condition) throw StateError(code);
 }
 
 class _Fixture implements Gateway {
-  _Fixture(this.active);
+  _Fixture(this.active, {this.rotated = false});
 
   bool active;
+  bool rotated;
   int verifications = 0;
   int revocations = 0;
   final catalog = TrailEngine.seed();
 
   Future<String?> verify(String token) async {
     verifications++;
-    return active && token == _token ? _account : null;
+    return active && token == (rotated ? _successor : _token)
+        ? _account
+        : null;
   }
 
   Future<void> revoke(String token) async {
@@ -133,11 +137,16 @@ Future<void> main() async {
           phase == 'restore' ||
           phase == 'guest' ||
           phase == 'interrupt-save' ||
-          phase == 'recover-blocked',
+          phase == 'recover-blocked' ||
+          phase == 'interrupt-rotate' ||
+          phase == 'recover-rotation',
       'unexpected_phase',
     );
     final fixture = _Fixture(
-      phase == 'restore' || phase == 'recover-blocked',
+      phase == 'restore' ||
+          phase == 'recover-blocked' ||
+          phase == 'recover-rotation',
+      rotated: phase == 'recover-rotation',
     );
     final sessionStorage = phase == 'interrupt-save'
         ? _PausedActivationStorage(
@@ -162,11 +171,40 @@ Future<void> main() async {
             },
           )
         : NativeSessionStorage(origin: origin, storage: secure, prefs: prefs);
-    final owner = NativeSessionOwner(
+    late final NativeSessionOwner owner;
+    owner = NativeSessionOwner(
       storage: sessionStorage,
       verifyAccount: fixture.verify,
-      rotateToken: (_, {required expiresAt}) async {
-        throw StateError('unexpected_rotation');
+      rotateToken: (token, {required expiresAt}) async {
+        _require(phase == 'interrupt-rotate', 'unexpected_rotation');
+        _require(fixture.active && !fixture.rotated, 'rotation_fixture');
+        _require(token == _token, 'rotation_token');
+        _require(
+          expiresAt > DateTime.now().millisecondsSinceEpoch,
+          'rotation_expiry',
+        );
+        _require(owner.current == null, 'rotation_owner_invalidated');
+        final currentStore = store;
+        _require(
+          currentStore != null && currentStore.bookingHistorySession == null,
+          'rotation_history_invalidated',
+        );
+        _require(
+          await prefs.getString(marker) == 'blocked',
+          'rotation_restore_blocked',
+        );
+        _require(await secure.containsKey(key: key), 'rotation_old_record');
+        // Model the server committing a successor before returning a reply.
+        // This fixture is not an actual remote session or D1 mutation.
+        fixture.rotated = true;
+        await prefs.setString(_phaseKey, 'recover-rotation');
+        _require(
+          await prefs.getString(_phaseKey) == 'recover-rotation',
+          'phase_commit',
+        );
+        _report('BT_COLD_SESSION_PASS: interrupt-rotate pid=$pid');
+        // Host kills this process before a successor can reach the client.
+        return Completer<String>().future;
       },
       revokeToken: fixture.revoke,
     );
@@ -244,7 +282,7 @@ Future<void> main() async {
         'synthetic-cold-ci',
       );
       throw StateError('unexpected_activation_return');
-    } else {
+    } else if (phase == 'recover-blocked') {
       _require(await secure.containsKey(key: key), 'interrupted_record');
       _require(await prefs.getString(marker) == 'blocked', 'interrupted_marker');
       _require(await sessionStore.initialize(), 'recovery_initialize');
@@ -254,6 +292,43 @@ Future<void> main() async {
       _require(fixture.verifications == 0, 'blocked_token_not_verified');
       _require(!await secure.containsKey(key: key), 'recovery_deleted');
       _require(await prefs.getString(marker) == 'blocked', 'recovery_marker');
+      await prefs.setString(_phaseKey, 'interrupt-rotate');
+      _require(
+        await prefs.getString(_phaseKey) == 'interrupt-rotate',
+        'phase_commit',
+      );
+    } else if (phase == 'interrupt-rotate') {
+      _require(await sessionStore.initialize(), 'rotation_initialize');
+      _require(sessionStore.user == null, 'rotation_initial_guest');
+      _require(
+        await sessionStore.authenticate(
+          'cold@example.invalid',
+          'synthetic-cold-ci',
+        ),
+        'rotation_login',
+      );
+      final handle = owner.current;
+      _require(handle != null, 'rotation_handle');
+      _require(sessionStore.bookingHistorySession != null, 'rotation_history');
+      await owner.rotate(handle!);
+      throw StateError('unexpected_rotation_return');
+    } else {
+      _require(fixture.rotated && fixture.active, 'rotation_server_committed');
+      _require(await secure.containsKey(key: key), 'rotation_interrupted_record');
+      _require(await prefs.getString(marker) == 'blocked', 'rotation_marker');
+      _require(await sessionStore.initialize(), 'rotation_recovery_initialize');
+      _require(sessionStore.user == null, 'rotation_recovery_guest');
+      _require(
+        sessionStore.bookingHistorySession == null,
+        'rotation_recovery_history',
+      );
+      _require(owner.current == null, 'rotation_recovery_owner');
+      _require(fixture.verifications == 0, 'rotation_no_stale_verification');
+      _require(!await secure.containsKey(key: key), 'rotation_recovery_deleted');
+      _require(
+        await prefs.getString(marker) == 'blocked',
+        'rotation_recovery_marker',
+      );
       await prefs.setString(_phaseKey, 'complete');
       _require(await prefs.getString(_phaseKey) == 'complete', 'phase_commit');
     }
