@@ -17,9 +17,16 @@ permissions:
 jobs:
   release-check:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/ios-flutter-runner'
-    runs-on: macos-15-intel
+    # Try the standard Apple Silicon pool after repeated Intel allocation failures.
+    # This is a device release build, not a simulator test.
+    runs-on: macos-15
     timeout-minutes: 35
     steps:
+      - name: Record release runner environment
+        run: |
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
