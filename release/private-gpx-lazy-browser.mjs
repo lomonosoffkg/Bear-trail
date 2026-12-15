@@ -31,7 +31,7 @@ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
     return r.fulfill({status:200,contentType:'application/gpx+xml',headers:{'access-control-allow-origin':origin},body:'<gpx><trk><trkseg><trkpt lat="10.1" lon="20.1"/><trkpt lat="10.2" lon="20.2"/></trkseg></trk></gpx>'});
    }
    return r.abort();
-  }if(u.pathname.startsWith('/assets/fleet/'))return r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'});if(u.pathname.endsWith('/leaflet.js'))await gate;return r.continue();});
+  }if(u.pathname.endsWith('/leaflet.js'))await gate;return r.continue();});
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});assert.deepEqual(outside,[]);assert.ok(await page.locator('#weatherLoad').isDisabled());
  assert.equal(await page.locator('article').count(),61);assert.equal(await page.getByRole('heading',{name:'Нарын — Тосор — Тамга',exact:true}).count(),0);assert.ok(await page.locator('#tosor-restriction').isVisible());assert.equal(await page.locator('link[rel=canonical]').count(),1);assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'),'https://beartrailkg.com/');console.log('TOSOR_CANONICAL_PASS '+name+' '+viewport.width+'x'+viewport.height);
  await page.locator('#gpxFile').setInputFiles({name:'synthetic.gpx',mimeType:'application/gpx+xml',buffer:Buffer.from(xml)});
@@ -74,5 +74,18 @@ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
  assert.deepEqual([...publicKml.matchAll(/<coordinates>([\s\S]*?)<\/coordinates>/g)].map(m=>m[1].trim()),['20.1,10.1 20.2,10.2']);
  assert.deepEqual(errors,[]);assert.deepEqual(dataRequests,[]);assert.deepEqual(outside,[publicUrl]);
  console.log('PUBLIC_GPX_CONSENT_PASS '+name+' '+viewport.width+'x'+viewport.height+' reject/accept, exact URL, synthetic response, private mode retained');
+ // Check actual production image bytes in the browser, not placeholder responses.
+ const fleetImages=page.locator('img[srcset]');
+ assert.equal(await fleetImages.count(),2);
+ for(const img of await fleetImages.all()){
+   await img.scrollIntoViewIfNeeded();
+   await page.waitForFunction(el=>el.complete&&el.naturalWidth>0,await img.elementHandle());
+   const actual=await img.evaluate(el=>new URL(el.currentSrc).pathname);
+   const choices=(await img.getAttribute('srcset')).split(',').map(x=>x.trim().split(/\s+/)[0]);
+   assert.ok(choices.includes(actual),'Fleet photo must decode without fallback: '+actual);
+   assert.ok(staticPaths.has(actual));
+ }
+ assert.deepEqual(errors,[]);assert.deepEqual(dataRequests,[]);assert.deepEqual(outside,[publicUrl]);
+ console.log('FLEET_REAL_ASSETS_PASS '+name+' '+viewport.width+'x'+viewport.height+' decoded both illustrative production photos');
  await page.close();
 }}finally{await browser.close()}

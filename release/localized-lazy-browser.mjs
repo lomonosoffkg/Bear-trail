@@ -6,7 +6,7 @@ try{
  for(const viewport of [{width:1280,height:800},{width:375,height:667}]){
   const page=await browser.newPage({viewport,javaScriptEnabled:false,serviceWorkers:'block'});
   const outside=[];
-  await page.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==origin){outside.push(u.href);return r.abort()}if(u.pathname.startsWith('/assets/fleet/'))return r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'});return r.continue()});
+  await page.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==origin){outside.push(u.href);return r.abort()}return r.continue()});
   for(const [path,lang,other] of [['/','ru','/en/'],['/en/','en','/']]){
    const response=await page.goto(origin+path);assert.equal(response.status(),200);
    assert.equal(await page.locator('html').getAttribute('lang'),lang);

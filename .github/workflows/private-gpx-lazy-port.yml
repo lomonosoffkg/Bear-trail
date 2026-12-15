@@ -10,6 +10,8 @@ on:
       - 'release/private-gpx-lazy-port.test.mjs'
       - 'release/private-gpx-lazy-browser.mjs'
       - 'release/fixtures/production-307ab80.html'
+      - 'release/fixtures/production-fleet/**'
+      - 'release/fixtures/production-fleet-ASSET_SOURCES.md'
       - '.github/workflows/private-gpx-lazy-port.yml'
   workflow_dispatch:
 permissions:
@@ -34,6 +36,14 @@ jobs:
           mkdir -p /tmp/bt-lazy/assets/vendor/leaflet-1.9.4
           node release/prepare-localized-lazy-port.mjs release/fixtures/production-307ab80.html /tmp/bt-lazy
           cp -R website/vendor/leaflet/. /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/
+          mkdir -p /tmp/bt-lazy/assets/fleet
+          test "$(git hash-object release/fixtures/production-fleet/jeep-rubicon-front-500.2cfb83d79c7a.jpg)" = "e29f7403c9f656531f92c0eae8cd08bba154cd5f"
+          test "$(git hash-object release/fixtures/production-fleet/jeep-rubicon-front-960.84cc12bea052.jpg)" = "dd7efccde90a213249622c60377c49b11d5a8fb8"
+          test "$(git hash-object release/fixtures/production-fleet/placeholder.8b2ae2747114.svg)" = "8407c3ea84f2ed8d8664c15d2cd150d691c14863"
+          test "$(git hash-object release/fixtures/production-fleet/toyota-4runner-500.309f661d315d.jpg)" = "f449a050791eff54e5be659e90c0cade56edad95"
+          test "$(git hash-object release/fixtures/production-fleet/toyota-4runner-960.e06ec2d80c4b.jpg)" = "0c064c24241b2849b0d610e4d1383f2683ac3c66"
+          test "$(git hash-object release/fixtures/production-fleet-ASSET_SOURCES.md)" = "cadc263c77fcb6c8f9461ee522ba9d85ba6cf43e"
+          cp release/fixtures/production-fleet/* /tmp/bt-lazy/assets/fleet/
           npm install --no-audit --no-fund @playwright/test@1.51.1 leaflet@1.9.4
           cmp /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/leaflet.js node_modules/leaflet/dist/leaflet.js
           cmp /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/leaflet.css node_modules/leaflet/dist/leaflet.css
