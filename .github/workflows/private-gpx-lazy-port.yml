@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'release/prepare-private-gpx-lazy-port.mjs'
+      - 'release/prepare-localized-lazy-port.mjs'
+      - 'release/localized-307ab80.json'
+      - 'release/localized-lazy-port.test.mjs'
+      - 'release/localized-lazy-browser.mjs'
       - 'release/private-gpx-lazy-port.test.mjs'
       - 'release/private-gpx-lazy-browser.mjs'
       - 'release/fixtures/production-307ab80.html'
@@ -23,12 +27,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test release/private-gpx-lazy-port.test.mjs
+      - run: node --test release/private-gpx-lazy-port.test.mjs release/localized-lazy-port.test.mjs
       - name: Prepare disposable local candidate
         run: |
           set -euo pipefail
           mkdir -p /tmp/bt-lazy/assets/vendor/leaflet-1.9.4
-          node release/prepare-private-gpx-lazy-port.mjs release/fixtures/production-307ab80.html > /tmp/bt-lazy/index.html
+          node release/prepare-localized-lazy-port.mjs release/fixtures/production-307ab80.html /tmp/bt-lazy
           cp -R website/vendor/leaflet/. /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/
           npm install --no-audit --no-fund @playwright/test@1.51.1 leaflet@1.9.4
           cmp /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/leaflet.js node_modules/leaflet/dist/leaflet.js
@@ -42,3 +46,4 @@ jobs:
           trap 'kill $! 2>/dev/null || true' EXIT
           for i in {1..20}; do if curl -fsS http://127.0.0.1:8765/ -o /dev/null; then break; fi; sleep 1; done
           node release/private-gpx-lazy-browser.mjs
+          node release/localized-lazy-browser.mjs
