@@ -1,0 +1,238 @@
+import 'dart:async';
+
+import 'package:bear_trail/core/booking_recovery.dart';
+import 'package:bear_trail/core/engine.dart';
+import 'package:bear_trail/core/gateway.dart';
+import 'package:bear_trail/core/native_session_owner.dart';
+import 'package:bear_trail/core/native_session_rotation.dart';
+import 'package:bear_trail/core/native_session_storage.dart';
+import 'package:bear_trail/core/quoted_booking.dart';
+import 'package:bear_trail/core/store.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Prefs implements SharedPreferencesAsync {
+  final values = <String, String>{};
+  final keys = <String>{};
+
+  @override
+  Future<String?> getString(String key) async {
+    keys.add(key);
+    return values[key];
+  }
+
+  @override
+  Future<void> setString(String key, String value) async {
+    keys.add(key);
+    values[key] = value;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Secure implements FlutterSecureStorage {
+  final values = <String, String>{};
+  final keys = <String>{};
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    final key = invocation.namedArguments[#key] as String;
+    keys.add(key);
+    switch (invocation.memberName) {
+      case #read:
+        return Future<String?>.value(values[key]);
+      case #write:
+        values[key] = invocation.namedArguments[#value] as String;
+        return Future<void>.value();
+      case #delete:
+        values.remove(key);
+        return Future<void>.value();
+    }
+    return super.noSuchMethod(invocation);
+  }
+}
+
+class _Fixture implements Gateway {
+  final prefs = _Prefs();
+  final secure = _Secure();
+  final record = NativeSessionRecord(
+    token: List.filled(64, 'a').join(),
+    accountId: 'fixture',
+    expiresAt: 2000,
+  );
+  final verified = <String>[];
+  final revoked = <String>[];
+  final history = Completer<Json>();
+  final actions = <String>[];
+  String? pending;
+  int now = 1000;
+  int reads = 0;
+  String snapshotId = 'fixture';
+  late NativeSessionOwner owner;
+
+  @override
+  Future<Json> call(
+    String action, [
+    Json input = const {},
+    String? token,
+  ]) async {
+    expect(action, 'snapshot');
+    if (token != null) expect(token, record.token);
+    return {
+      'user': token == null ? null : {'id': snapshotId, 'role': 'client'},
+    };
+  }
+
+  TrailStore fresh() {
+    owner = NativeSessionOwner(
+      storage: NativeSessionStorage(
+        origin: Uri.parse('https://fixture.invalid'),
+        storage: secure,
+        prefs: prefs,
+        nowMilliseconds: () => now,
+      ),
+      nowMilliseconds: () => now,
+      verifyAccount: (token) async {
+        verified.add(token);
+        return record.accountId;
+      },
+      rotateToken: (_, {required expiresAt}) async => fail('Unexpected rotation'),
+      revokeToken: (token) async => revoked.add(token),
+    );
+    return TrailStore(
+      gateway: this,
+      prefs: prefs,
+      storage: secure,
+      nativeSessionOwner: owner,
+      nativeLogin: ({required email, required password, required register}) async =>
+          record,
+      quotedBookingFactory: (id, token) => BookingRecoveryJournal(
+        accountId: id,
+        environment: 'fixture',
+        client: QuotedBookingClient((action, input) async {
+          actions.add(action);
+          return {
+            'id': input['id'],
+            'currency': 'KGS',
+            'dailyRateMinor': 100,
+            'totalMinor': 100,
+            'policyRevision': 1,
+            'expiresAt': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 60,
+          };
+        }),
+        read: (_) async => pending,
+        write: (_, value) async {
+          pending = value;
+          now = record.expiresAt;
+        },
+        remove: (_) async {
+          pending = null;
+        },
+      ),
+      bookingHistoryTransportFactory: (id, token) => (action, input) {
+        expect(id, record.accountId);
+        expect(token, record.token);
+        expect(action, 'listReservations');
+        reads++;
+        return history.future;
+      },
+    );
+  }
+
+  Future<TrailStore> login() async {
+    final store = fresh();
+    expect(await store.initialize(), isTrue);
+    expect(store.user, isNull);
+    expect(await store.authenticate('client@example.invalid', 'test'), isTrue);
+    expect(store.user?['id'], record.accountId);
+    expect(store.bookingHistorySession, isNotNull);
+    return store;
+  }
+}
+
+void main() {
+  test('fresh store re-verifies the v2 record without touching v1', () async {
+    final f = _Fixture();
+    final first = await f.login();
+    first.dispose();
+    expect(first.user, isNull);
+    final restored = f.fresh();
+    addTearDown(restored.dispose);
+    expect(await restored.initialize(), isTrue);
+    expect(restored.user?['id'], f.record.accountId);
+    expect(restored.bookingHistorySession, isNotNull);
+    expect(f.verified, [f.record.token, f.record.token]);
+    expect(await restored.logout(), isTrue);
+    expect(f.revoked, [f.record.token]);
+    expect(f.secure.values, isEmpty);
+    expect(f.secure.keys.single, startsWith('bear_native_session_v2_'));
+    expect(f.prefs.keys.where((key) => key.startsWith('bear_api_token_')), isEmpty);
+  });
+
+  test('a mismatched snapshot cannot bind or restore the login', () async {
+    final f = _Fixture()..snapshotId = 'different';
+    final store = f.fresh();
+    addTearDown(store.dispose);
+    expect(await store.initialize(), isTrue);
+    expect(await store.authenticate('client@example.invalid', 'test'), isFalse);
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    expect(f.owner.current, isNull);
+    expect(f.secure.values, isEmpty);
+  });
+
+  test('expiry prevents history reads with an old handle', () async {
+    final f = _Fixture();
+    final store = await f.login();
+    addTearDown(store.dispose);
+    final session = store.bookingHistorySession!;
+    f.now = f.record.expiresAt;
+    expect(store.bookingHistorySession, isNull);
+    f.history.complete({'rows': [], 'nextCursor': null});
+    await expectLater(store.loadBookingHistory(session), throwsStateError);
+    expect(f.reads, 0);
+  });
+
+  test('expiry during journal persistence prevents a reservation', () async {
+    final f = _Fixture();
+    final store = await f.login();
+    addTearDown(store.dispose);
+    final result = await store.requestQuotedRental(
+      carId: '1',
+      startDay: '2027-02-20',
+      endDay: '2027-02-21',
+      mode: 'self',
+      extras: const [],
+      confirm: (_) async => true,
+    );
+    expect(result, isNull);
+    expect(f.now, f.record.expiresAt);
+    expect(f.actions, ['quoteRental']);
+    expect(f.pending, isNull);
+    expect(store.bookingHistorySession, isNull);
+    expect(f.owner.current, isNull);
+    await Future<void>.delayed(Duration.zero);
+    expect(f.secure.values, isEmpty);
+    expect(f.revoked, [f.record.token]);
+  });
+
+  test('logout discards a valid history reply already in flight', () async {
+    final f = _Fixture();
+    final store = await f.login();
+    addTearDown(store.dispose);
+    final session = store.bookingHistorySession!;
+    final pending = store.loadBookingHistory(session);
+    expect(f.reads, 1);
+    final logout = store.logout();
+    expect(store.bookingHistorySession, isNull);
+    expect(f.owner.current, isNull);
+    f.history.complete({'rows': [], 'nextCursor': null});
+    await expectLater(pending, throwsStateError);
+    expect(await logout, isTrue);
+    expect(store.user, isNull);
+    expect(f.revoked, [f.record.token]);
+    expect(f.secure.values, isEmpty);
+  });
+}

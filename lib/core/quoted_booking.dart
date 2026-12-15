@@ -59,10 +59,31 @@ class RentalQuote {
 }
 
 class QuotedBookingClient {
-  QuotedBookingClient(this._send, {DateTime Function()? clock})
+  QuotedBookingClient(this._transport, {DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
 
-  final BookingTransport _send;
+  final BookingTransport _transport;
+  bool Function()? _sessionIsCurrent;
+
+  /// Bind a fresh client once, before exposing it to a booking journal.
+  void bindSession(bool Function() isCurrent) {
+    if (_sessionIsCurrent != null) throw StateError('booking_client_reused');
+    _sessionIsCurrent = isCurrent;
+  }
+
+  void _checkSession() {
+    if (_sessionIsCurrent?.call() == false) {
+      throw StateError('stale_booking_session');
+    }
+  }
+
+  Future<BookingJson> _send(String action, BookingJson input) async {
+    _checkSession();
+    final response = await _transport(action, input);
+    _checkSession();
+    return response;
+  }
+
   final DateTime Function() _clock;
   int get _now => _clock().millisecondsSinceEpoch ~/ 1000;
 
@@ -98,6 +119,7 @@ class QuotedBookingClient {
     required int acceptedTotalMinor,
     required String acceptedCurrency,
   }) {
+    _checkSession();
     if (acceptedTotalMinor != quote.totalMinor ||
         acceptedCurrency != quote.currency ||
         quote.expiresAt <= _now) {

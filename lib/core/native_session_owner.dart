@@ -37,6 +37,11 @@ class NativeSessionOwner {
 
   bool isCurrent(NativeSessionRecord handle) => identical(current, handle);
 
+  /// A UI wake-up hint only. Each operation must still check isCurrent.
+  Duration remaining(NativeSessionRecord handle) => isCurrent(handle)
+      ? Duration(milliseconds: handle.expiresAt - _now())
+      : Duration.zero;
+
   Future<T> _serialize<T>(Future<T> Function() operation) {
     final result = _tail.then((_) => operation());
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});

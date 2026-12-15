@@ -13,10 +13,18 @@ import 'booking_recovery.dart';
 import 'quoted_booking.dart';
 import 'engine.dart';
 import 'gateway.dart';
+import 'native_session_owner.dart';
+import 'native_session_rotation.dart';
 import 'words.dart';
 import 'visibility_session.dart';
 
 enum QuotedRecoveryAction { check, retry, abandon }
+
+typedef NativeLogin = Future<NativeSessionRecord> Function({
+  required String email,
+  required String password,
+  required bool register,
+});
 
 /// An inspected intent can be used only with its original authenticated
 /// coordinator. A logout or new session invalidates the UI handle.
@@ -35,12 +43,35 @@ class TrailStore extends ChangeNotifier {
     this.visibility,
     this.quotedBookingFactory,
     this.bookingHistoryTransportFactory,
-  }) : storage = storage ?? const FlutterSecureStorage();
+    NativeSessionOwner? nativeSessionOwner,
+    NativeLogin? nativeLogin,
+  }) : storage = storage ?? const FlutterSecureStorage(),
+       _owner = nativeSessionOwner,
+       _nativeLogin = nativeLogin {
+    // Never deliver a v2 credential to a legacy or demo endpoint.
+    if ((nativeSessionOwner == null) != (nativeLogin == null) ||
+        (nativeSessionOwner != null &&
+            (gateway is DemoGateway || gateway is ApiGateway))) {
+      throw ArgumentError('Invalid native session configuration');
+    }
+  }
 
   final Gateway gateway;
   final SharedPreferencesAsync prefs;
   final FlutterSecureStorage storage;
   final VisibilitySession? visibility;
+  final NativeSessionOwner? _owner;
+  final NativeLogin? _nativeLogin;
+  NativeSessionRecord? _nativeHandle;
+  Timer? _expiryTimer;
+  bool _disposed = false;
+
+  bool get _sessionValid {
+    if (_disposed) return false;
+    final handle = _nativeHandle;
+    return handle == null || _owner!.isCurrent(handle);
+  }
+
   // Trusted composition root only. No production session adapter is configured.
   final BookingRecoveryJournal Function(String accountId, String token)?
       quotedBookingFactory;
@@ -122,6 +153,11 @@ class TrailStore extends ChangeNotifier {
       return existing.journal;
     }
     final journal = factory(id, token);
+    final handle = _nativeHandle;
+    if (handle != null) {
+      journal.client.bindSession(() =>
+          identical(_nativeHandle, handle) && _owner!.isCurrent(handle));
+    }
     _quotedSession = (accountId: id, token: token, journal: journal);
     return journal;
   }
@@ -161,6 +197,7 @@ class TrailStore extends ChangeNotifier {
         id: _newRentalId(), carId: carId, startDay: startDay,
         endDay: endDay, routeId: routeId,
       ));
+      if (!_sessionValid) throw const TrailError('forbidden');
       if (!await confirm(quote)) return;
       if (_token != session.token || user?['id'] != session.accountId ||
           user?['role'] != 'client' ||
@@ -171,6 +208,7 @@ class TrailStore extends ChangeNotifier {
         acceptedTotalMinor: quote.totalMinor,
         acceptedCurrency: quote.currency,
       );
+      if (!_sessionValid) throw const TrailError('forbidden');
     });
     return ok ? result : null;
   }
@@ -261,7 +299,9 @@ class TrailStore extends ChangeNotifier {
   String currency = 'KGS';
   String? _token;
   String? _expectedAccountId;
-  Json? state;
+  Json? _state;
+  Json? get state => _sessionValid ? _state : null;
+  set state(Json? value) => _state = value;
   bool busy = false;
   String? error;
 
@@ -343,12 +383,25 @@ class TrailStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _expiryTimer?.cancel();
+    _nativeHandle = null;
+    _token = null;
+    _state = null;
+    _quotedSession = null;
     _historySession = null;
     suspendVisibility(notify: false);
     super.dispose();
   }
-  Future<Json> availability(String id) =>
-      gateway.call('availability', {'car': id}, _token);
+  Future<Json> availability(String id) async {
+    final handle = _nativeHandle;
+    if (!_sessionValid) throw const TrailError('forbidden');
+    final result = await gateway.call('availability', {'car': id}, _token);
+    if (!identical(handle, _nativeHandle) || !_sessionValid) {
+      throw const TrailError('forbidden');
+    }
+    return result;
+  }
 
   String money(num amount, [num? rate]) {
     final converted = currency == 'USD'
@@ -363,12 +416,13 @@ class TrailStore extends ChangeNotifier {
   }
 
   Future<bool> _run(Future<void> Function() work) async {
-    if (busy) return false;
+    if (busy || _disposed) return false;
     busy = true;
     error = null;
     notifyListeners();
     try {
       await work();
+      if (!_sessionValid) throw const TrailError('forbidden');
       return true;
     } on TrailError catch (e) {
       error = e.code;
@@ -385,7 +439,13 @@ class TrailStore extends ChangeNotifier {
         _publishedRouteIds =
             visibleRoutes.map((route) => route['id'] as String).toList();
       }
-      notifyListeners();
+      if (!_disposed && !_sessionValid) {
+        // A session may have expired during a dialog or an asynchronous
+        // write. Finish that operation before clearing secure storage.
+        unawaited(logout());
+      } else if (!_disposed) {
+        notifyListeners();
+      }
     }
   }
 
@@ -434,7 +494,83 @@ class TrailStore extends ChangeNotifier {
     }
   }
 
+  Future<void> _endNative(NativeSessionOwner owner) async {
+    final hadSession = _nativeHandle != null || owner.current != null;
+    _expiryTimer?.cancel();
+    _nativeHandle = null;
+    _token = null;
+    _historySession = null;
+    _quotedSession = null;
+    state = null;
+    final cleanup = owner.logout();
+    if (!_disposed) notifyListeners();
+    final result = await cleanup;
+    if (!result.restoreBlocked || !result.recordDeleted ||
+        (hadSession && !result.logoutCompleted)) {
+      throw const TrailError('networkError');
+    }
+  }
+
+  void _watchExpiry(NativeSessionOwner owner, NativeSessionRecord handle) {
+    _expiryTimer?.cancel();
+    _expiryTimer = Timer(owner.remaining(handle), () {
+      if (!identical(handle, _nativeHandle)) return;
+      if (owner.isCurrent(handle)) {
+        _watchExpiry(owner, handle);
+      } else if (busy) {
+        // The current operation will also reject its stale result.
+        error = 'forbidden';
+        notifyListeners();
+      } else {
+        unawaited(logout());
+      }
+    });
+  }
+
+  /// A verified login and the catalog snapshot must identify the same
+  /// client. Publish them together, retaining the history epoch on refresh.
+  Future<void> _nativeSnapshot(
+    NativeSessionOwner owner,
+    NativeSessionRecord? handle,
+  ) async {
+    final previous = _nativeHandle;
+    bool current() => !_disposed && (handle == null || owner.isCurrent(handle));
+    late final Json next;
+    try {
+      if (!current()) throw const TrailError('forbidden');
+      next = await gateway.call('snapshot', {}, handle?.token);
+    } on SnapshotSessionRejected {
+      if (handle != null) await _endNative(owner);
+      rethrow;
+    } catch (_) {
+      // An established login survives a transient catalog outage. Never
+      // leave an unbound credential behind after an incomplete first load.
+      if (!identical(previous, handle) || !current()) await _endNative(owner);
+      rethrow;
+    }
+    final account = next['user'];
+    final matches = handle == null
+        ? account == null
+        : _validClientAccount(account) && account['id'] == handle.accountId;
+    if (!current() || !matches) {
+      if (handle != null) await _endNative(owner);
+      throw const TrailError('forbidden');
+    }
+    state = next;
+    if (handle != null && !identical(previous, handle)) {
+      _nativeHandle = handle;
+      _token = handle.token;
+      _bindBookingHistory();
+      _watchExpiry(owner, handle);
+    }
+  }
+
   Future<void> _refresh() async {
+    final owner = _owner;
+    if (owner != null) {
+      await _nativeSnapshot(owner, _nativeHandle);
+      return;
+    }
     late final Json next;
     try {
       next = await gateway.call('snapshot', {}, _token);
@@ -512,6 +648,13 @@ class TrailStore extends ChangeNotifier {
       currency = await prefs.getString('currency') == 'USD' ? 'USD' : 'KGS';
       stage = 'secure-storage';
       _startupEvidence(stage);
+      final owner = _owner;
+      if (owner != null) {
+        if (!_sessionValid) await _endNative(owner);
+        final handle = _nativeHandle ?? await owner.restore();
+        await _nativeSnapshot(owner, handle);
+        return;
+      }
       _token = null;
       _expectedAccountId = null;
       _quotedSession = null;
@@ -567,6 +710,19 @@ class TrailStore extends ChangeNotifier {
     String password, {
     bool register = false,
   }) => _run(() async {
+    final owner = _owner;
+    if (owner != null) {
+      if (!_sessionValid) await _endNative(owner);
+      if (_nativeHandle != null) throw const TrailError('forbidden');
+      final record = await _nativeLogin!(
+        email: email,
+        password: password,
+        register: register,
+      );
+      final handle = await owner.acceptVerified(record);
+      await _nativeSnapshot(owner, handle);
+      return;
+    }
     final input = {'email': email, 'password': password};
     if (register) await gateway.call('register', input);
     final token = (await gateway.call('login', input))['token'];
@@ -603,6 +759,12 @@ class TrailStore extends ChangeNotifier {
   });
 
   Future<bool> logout() => _run(() async {
+    final owner = _owner;
+    if (owner != null) {
+      await _endNative(owner);
+      await _refresh();
+      return;
+    }
     final token = _token;
     // Local logout must not depend on a successful network response.
     _historySession = null;
@@ -634,6 +796,7 @@ class TrailStore extends ChangeNotifier {
   });
 
   Future<bool> mutate(String action, Json input, {String? routeId}) => _run(() async {
+    if (!_sessionValid) throw const TrailError('forbidden');
     // No live write may fall back to the unquoted legacy booking API.
     // Preserve access to historical orders and their cancellation.
     if (action == 'book' && routeId != null && !canOpenRoute(routeId)) {

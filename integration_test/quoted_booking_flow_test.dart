@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:bear_trail/core/booking_recovery.dart';
 import 'package:bear_trail/core/engine.dart';
 import 'package:bear_trail/core/gateway.dart';
+import 'package:bear_trail/core/native_session_owner.dart';
+import 'package:bear_trail/core/native_session_rotation.dart';
+import 'package:bear_trail/core/native_session_storage.dart';
 import 'package:bear_trail/core/quoted_booking.dart';
 import 'package:bear_trail/core/store.dart';
 import 'package:bear_trail/features/profile.dart';
@@ -20,7 +23,7 @@ import 'booking_flow_test.dart' as helpers;
 // widget and both client factories, not a deployed booking or identity API.
 class Fixture implements Gateway {
   static const account = 'quoted-ci-account';
-  static const token = 'quoted-ci-session';
+  static final token = List.filled(64, 'a').join();
   static const daily = 1050025;
   static const total = daily * 3;
   final actions = <String>[];
@@ -28,6 +31,36 @@ class Fixture implements Gateway {
   BookingJson? quote;
   BookingJson? reservation;
   bool active = false;
+  int verifications = 0;
+  int revocations = 0;
+
+  Future<NativeSessionRecord> login({
+    required String email,
+    required String password,
+    required bool register,
+  }) async {
+    expect(email, 'quoted@example.invalid');
+    expect(password, 'synthetic-fixture');
+    expect(register, isFalse);
+    active = true;
+    return NativeSessionRecord(
+      token: token,
+      accountId: account,
+      expiresAt: DateTime.now().millisecondsSinceEpoch + 3600000,
+    );
+  }
+
+  Future<String?> verify(String session) async {
+    verifications++;
+    return active && session == token ? account : null;
+  }
+
+  Future<void> revoke(String session) async {
+    expect(active, isTrue);
+    expect(session, token);
+    revocations++;
+    active = false;
+  }
 
   @override
   Future<Json> call(
@@ -36,11 +69,6 @@ class Fixture implements Gateway {
     String? session,
   ]) async {
     switch (action) {
-      case 'login':
-        expect(input['email'], 'quoted@example.invalid');
-        expect(input['password'], 'synthetic-fixture');
-        active = true;
-        return {'token': token};
       case 'snapshot':
         return {
           'cars': catalog['cars'],
@@ -52,10 +80,6 @@ class Fixture implements Gateway {
         };
       case 'availability':
         return {'ranges': <Json>[]};
-      case 'logout':
-        expect(session, token);
-        active = false;
-        return {};
       default:
         fail('Unexpected legacy gateway action: $action');
     }
@@ -136,19 +160,39 @@ void main() {
     expect(Platform.isAndroid || Platform.isIOS, isTrue);
     final fixture = Fixture();
     final prefs = SharedPreferencesAsync();
+    const storage = FlutterSecureStorage();
+    final origin = Uri.parse('https://quoted-ci.invalid');
+    final key = 'bear_native_session_v2_${origin.origin}';
+    const legacy = 'bear_api_token_';
+    final owner = NativeSessionOwner(
+      storage: NativeSessionStorage(
+        origin: origin,
+        storage: storage,
+        prefs: prefs,
+      ),
+      verifyAccount: fixture.verify,
+      rotateToken: (token, {required expiresAt}) async {
+        fail('Unexpected session rotation');
+      },
+      revokeToken: fixture.revoke,
+    );
     final store = TrailStore(
       gateway: fixture,
       prefs: prefs,
+      storage: storage,
+      nativeSessionOwner: owner,
+      nativeLogin: fixture.login,
       quotedBookingFactory: (id, token) => BookingRecoveryJournal.secure(
         client: QuotedBookingClient(fixture.bind(id, token)),
         accountId: id,
         environment: 'isolated-native-ci',
-        storage: const FlutterSecureStorage(),
+        storage: storage,
       ),
       bookingHistoryTransportFactory: fixture.bind,
     );
     addTearDown(store.dispose);
-    expect(await store.storage.containsKey(key: 'bear_api_token_'), isFalse);
+    expect(await storage.containsKey(key: legacy), isFalse);
+    expect(await storage.containsKey(key: key), isFalse);
     expect(await store.initialize(), isTrue);
     expect(store.user, isNull);
     expect(store.demo, isFalse);
@@ -157,6 +201,12 @@ void main() {
       isTrue,
     );
     expect(store.bookingHistorySession, isNotNull);
+    expect(fixture.verifications, 1);
+    expect(owner.current?.accountId, Fixture.account);
+    expect(await storage.containsKey(key: legacy), isFalse);
+    expect(await storage.containsKey(key: key), isTrue);
+    expect(await prefs.getString('${key}_restore'), 'active');
+    debugPrint('BT_QUOTED_FLOW: verified native session persisted');
     await tester.pumpWidget(app.BearTrail(store: store));
     await tester.pumpAndSettle();
 
@@ -240,7 +290,12 @@ void main() {
     expect(find.byKey(const Key('history-load')), findsNothing);
     expect(find.textContaining('31500.75 KGS'), findsNothing);
     await expectLater(store.loadBookingHistory(priorSession), throwsStateError);
-    expect(await store.storage.containsKey(key: 'bear_api_token_'), isFalse);
+    expect(owner.current, isNull);
+    expect(fixture.revocations, 1);
+    expect(fixture.active, isFalse);
+    expect(await storage.containsKey(key: legacy), isFalse);
+    expect(await storage.containsKey(key: key), isFalse);
+    expect(await prefs.getString('${key}_restore'), 'blocked');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     debugPrint('BT_QUOTED_FLOW: logout invalidated open history');
