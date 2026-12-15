@@ -70,6 +70,7 @@ class _Fixture implements Gateway {
   int now = 1000;
   int reads = 0;
   String snapshotId = 'fixture';
+  bool snapshotFailure = false;
   String? rotatedToken;
   Completer<String>? rotationReply;
   final rotationStarted = Completer<void>();
@@ -83,7 +84,10 @@ class _Fixture implements Gateway {
     String? token,
   ]) async {
     expect(action, 'snapshot');
-    if (token != null) expect(token, activeToken);
+    if (token != null) {
+      expect(token, activeToken);
+      if (snapshotFailure) throw StateError('snapshot_unavailable');
+    }
     return {
       'user': token == null ? null : {'id': snapshotId, 'role': 'client'},
     };
@@ -276,6 +280,41 @@ void main() {
     await expectLater(store.loadBookingHistory(old), throwsStateError);
     expect(f.reads, 0);
   });
+
+  for (final failure in ['identity mismatch', 'network failure']) {
+    test('rotation rejects successor after snapshot $failure', () async {
+      final f = _Fixture()..rotationReply = Completer<String>();
+      final store = await f.login();
+      addTearDown(store.dispose);
+      final old = store.bookingHistorySession!;
+      final rotation = store.rotateNativeSession();
+      await f.rotationStarted.future;
+      if (failure == 'identity mismatch') {
+        f.snapshotId = 'different';
+      } else {
+        f.snapshotFailure = true;
+      }
+      final successor = List.filled(64, 'b').join();
+      f.rotationReply!.complete(successor);
+      expect(await rotation, isFalse);
+      expect(store.user, isNull);
+      expect(store.bookingHistorySession, isNull);
+      expect(f.owner.current, isNull);
+      expect(f.secure.values, isEmpty);
+      expect(f.revoked, [successor]);
+      await expectLater(store.loadBookingHistory(old), throwsStateError);
+      expect(f.reads, 0);
+
+      f.snapshotId = f.record.accountId;
+      f.snapshotFailure = false;
+      final restored = f.fresh();
+      addTearDown(restored.dispose);
+      expect(await restored.initialize(), isTrue);
+      expect(restored.user, isNull);
+      expect(restored.bookingHistorySession, isNull);
+      expect(f.owner.current, isNull);
+    });
+  }
 
   test('logout discards a valid history reply already in flight', () async {
     final f = _Fixture();
