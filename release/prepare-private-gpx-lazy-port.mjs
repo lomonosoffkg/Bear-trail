@@ -29,5 +29,15 @@ export function port(html){
  if(replace(replace(result,m,original),"Приватный режим не загружает внешние карты. Онлайн-карту можно включить отдельно после согласия. Для офлайн-навигации заранее скачайте карты в OsmAnd.","Карта требует интернета. Для офлайн-навигации заранее скачайте карты в OsmAnd.")!==html)throw Error("Unexpected changes outside GPX");
  return result;
 }
-export function prepare(bytes){const hash=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');if(hash!=='90aafa7f2c18d390b011475ec7db43e7b623d99b')throw Error('Unexpected production blob; rebase required');return port(bytes.toString('utf8'));}
+export function applySafetyAndMetadata(html){
+ const once=(a,b)=>{if(html.split(a).length!==2)throw Error('Expected one release anchor: '+a.slice(0,80));html=html.replace(a,()=>b)};
+ if(/rel=["']canonical["']|name=["']description["']/i.test(html))throw Error('Unexpected existing metadata; rebase required');
+ const forbidden='<article><h3>Нарын — Тосор — Тамга</h3><p>Нарынская / Иссык-Кульская</p><p>219 км по программе тура; сложный перевал, только после проверки и согласования аренды</p><p>GPX: отсутствует · проверка на местности: нет</p><a href="https://kyrgyzroutes.com/tour/kyrgyzstan-self-drive-tour/" target="_blank" rel="noopener noreferrer">Источник: Kyrgyz Routes</a></article>';
+ once(forbidden,'');
+ if(/Тосор|Tosor/i.test(html))throw Error('Unexpected remaining Tosor reference; review required');
+ once('<section id="independent-routes"><h2>Маршруты из независимых источников</h2>','<section id="independent-routes"><h2>Маршруты из независимых источников</h2><p id="tosor-restriction">Проезд через перевал Тосор на автомобилях Bear Trail запрещён.</p>');
+ once('<title>Bear Trail | Кыргызстан</title>','<title>Прокат внедорожников 4×4 в Кыргызстане | Bear Trail</title>\n<meta name="description" content="Bear Trail — прокат внедорожников в Кыргызстане. Toyota 4Runner и Jeep Wrangler Rubicon. Демонстрационный расчёт аренды; даты и условия уточняйте в WhatsApp.">\n<link rel="canonical" href="https://beartrailkg.com/">');
+ return html;
+}
+export function prepare(bytes){const hash=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');if(hash!=='90aafa7f2c18d390b011475ec7db43e7b623d99b')throw Error('Unexpected production blob; rebase required');return applySafetyAndMetadata(port(bytes.toString('utf8')));}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){if(process.argv.length!==3)throw Error('Usage: node prepare-private-gpx-lazy-port.mjs pinned-index.html > candidate.html');process.stdout.write(prepare(readFileSync(process.argv[2])));}

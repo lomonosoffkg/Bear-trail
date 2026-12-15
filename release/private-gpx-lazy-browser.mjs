@@ -13,6 +13,7 @@ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
  page.on('websocket',s=>{if(privatePhase)dataRequests.push(s.url());});
  await page.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==origin){outside.push(u.href);return r.abort();}if(u.pathname.startsWith('/assets/fleet/'))return r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'});if(u.pathname.endsWith('/leaflet.js'))await gate;return r.continue();});
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});assert.deepEqual(outside,[]);assert.ok(await page.locator('#weatherLoad').isDisabled());
+ assert.equal(await page.locator('article').count(),61);assert.equal(await page.getByRole('heading',{name:'Нарын — Тосор — Тамга',exact:true}).count(),0);assert.ok(await page.locator('#tosor-restriction').isVisible());assert.equal(await page.locator('link[rel=canonical]').count(),1);assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'),'https://beartrailkg.com/');console.log('TOSOR_CANONICAL_PASS '+name+' '+viewport.width+'x'+viewport.height);
  await page.locator('#gpxFile').setInputFiles({name:'synthetic.gpx',mimeType:'application/gpx+xml',buffer:Buffer.from(xml)});
  await page.waitForFunction(()=>document.querySelector('#gpsStatus').textContent==='Загружено точек: 30044');
  assert.equal(await page.evaluate(()=>typeof window.L),'undefined','KML must work before lazy library');
