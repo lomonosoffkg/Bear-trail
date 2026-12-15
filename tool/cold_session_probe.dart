@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bear_trail/core/engine.dart';
@@ -12,7 +13,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Debug-only entry point, never selected by the ordinary application build.
-// The host stops and starts the same installed app three times. The phase
+// The host stops and starts the same installed app five times. The phase
 // marker models a synthetic server fixture, not a production identity API.
 const _phaseKey = 'bear_cold_session_ci_phase';
 const _account = 'cold-ci-account';
@@ -76,6 +77,22 @@ class _Fixture implements Gateway {
   }
 }
 
+// Test-only pause at the actual persistence/activation boundary. In this
+// phase the host must terminate the process while acceptVerified is pending.
+class _PausedActivationStorage extends NativeSessionStorage {
+  _PausedActivationStorage({
+    required super.origin,
+    required super.storage,
+    required super.prefs,
+    required this.pause,
+  });
+
+  final Future<void> Function() pause;
+
+  @override
+  Future<void> activateRestore() => pause();
+}
+
 // The iOS host reads a PID-specific marker from the app container's tmp dir.
 // Only stage, PID and exception type are allowed in this diagnostic.
 void _report(String status) {
@@ -112,16 +129,41 @@ Future<void> main() async {
     final phase = await prefs.getString(_phaseKey);
     stage = phase ?? 'login';
     _require(
-      phase == null || phase == 'restore' || phase == 'guest',
+      phase == null ||
+          phase == 'restore' ||
+          phase == 'guest' ||
+          phase == 'interrupt-save' ||
+          phase == 'recover-blocked',
       'unexpected_phase',
     );
-    final fixture = _Fixture(phase == 'restore');
+    final fixture = _Fixture(
+      phase == 'restore' || phase == 'recover-blocked',
+    );
+    final sessionStorage = phase == 'interrupt-save'
+        ? _PausedActivationStorage(
+            origin: origin,
+            storage: secure,
+            prefs: prefs,
+            pause: () async {
+              _require(fixture.verifications == 1, 'interrupted_verified');
+              _require(await secure.containsKey(key: key), 'staged_record');
+              _require(
+                await prefs.getString(marker) == 'blocked',
+                'staged_marker',
+              );
+              await prefs.setString(_phaseKey, 'recover-blocked');
+              _require(
+                await prefs.getString(_phaseKey) == 'recover-blocked',
+                'phase_commit',
+              );
+              _report('BT_COLD_SESSION_PASS: interrupt-save pid=$pid');
+              // Deliberately never activate or run cleanup in this process.
+              await Completer<void>().future;
+            },
+          )
+        : NativeSessionStorage(origin: origin, storage: secure, prefs: prefs);
     final owner = NativeSessionOwner(
-      storage: NativeSessionStorage(
-        origin: origin,
-        storage: secure,
-        prefs: prefs,
-      ),
+      storage: sessionStorage,
       verifyAccount: fixture.verify,
       rotateToken: (_, {required expiresAt}) async {
         throw StateError('unexpected_rotation');
@@ -181,7 +223,7 @@ Future<void> main() async {
       _require(await prefs.getString(marker) == 'blocked', 'logout_marker');
       await prefs.setString(_phaseKey, 'guest');
       _require(await prefs.getString(_phaseKey) == 'guest', 'phase_commit');
-    } else {
+    } else if (phase == 'guest') {
       _require(!await secure.containsKey(key: key), 'restart_deleted');
       _require(await prefs.getString(marker) == 'blocked', 'restart_blocked');
       _require(await sessionStore.initialize(), 'guest_initialize');
@@ -189,6 +231,29 @@ Future<void> main() async {
       _require(sessionStore.bookingHistorySession == null, 'restart_history');
       _require(owner.current == null, 'restart_owner');
       _require(fixture.verifications == 0, 'no_stale_verification');
+      await prefs.setString(_phaseKey, 'interrupt-save');
+      _require(
+        await prefs.getString(_phaseKey) == 'interrupt-save',
+        'phase_commit',
+      );
+    } else if (phase == 'interrupt-save') {
+      _require(await sessionStore.initialize(), 'interrupt_initialize');
+      _require(sessionStore.user == null, 'interrupt_guest');
+      await sessionStore.authenticate(
+        'cold@example.invalid',
+        'synthetic-cold-ci',
+      );
+      throw StateError('unexpected_activation_return');
+    } else {
+      _require(await secure.containsKey(key: key), 'interrupted_record');
+      _require(await prefs.getString(marker) == 'blocked', 'interrupted_marker');
+      _require(await sessionStore.initialize(), 'recovery_initialize');
+      _require(sessionStore.user == null, 'recovery_guest');
+      _require(sessionStore.bookingHistorySession == null, 'recovery_history');
+      _require(owner.current == null, 'recovery_owner');
+      _require(fixture.verifications == 0, 'blocked_token_not_verified');
+      _require(!await secure.containsKey(key: key), 'recovery_deleted');
+      _require(await prefs.getString(marker) == 'blocked', 'recovery_marker');
       await prefs.setString(_phaseKey, 'complete');
       _require(await prefs.getString(_phaseKey) == 'complete', 'phase_commit');
     }
