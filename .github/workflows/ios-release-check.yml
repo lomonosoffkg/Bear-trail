@@ -1,0 +1,65 @@
+name: iOS unsigned release check
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'lib/**'
+      - 'assets/**'
+      - 'pubspec.*'
+      - '.github/workflows/ios-release-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  release-check:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/ios-flutter-runner'
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      # Compile for a real iOS device architecture without signing or distribution.
+      # Do not inject test entrypoints, smoke flags, API credentials or signing keys.
+      - name: Build unsigned iPhoneOS release
+        run: flutter build ios --release --no-codesign
+      - name: Verify release architecture and absence of integration test plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=build/ios/iphoneos/Runner.app
+          test -d "$app"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          test -n "$executable"
+          binary="$app/$executable"
+          test -s "$binary"
+          archs=$(xcrun lipo -archs "$binary")
+          echo "Release architectures: $archs"
+          case " $archs " in
+            *" arm64 "*) ;;
+            *) echo '::error::Expected iPhoneOS arm64 release'; exit 1 ;;
+          esac
+          registrant=ios/Runner/GeneratedPluginRegistrant.m
+          test -s "$registrant"
+          xcrun otool -L "$binary" > "$RUNNER_TEMP/bt-ios-release-linked.txt"
+          cat "$RUNNER_TEMP/bt-ios-release-linked.txt"
+          find "$app" -iname '*integration_test*' -print > "$RUNNER_TEMP/bt-ios-release-test-paths.txt"
+          # Check the generated registration code plus release binary and linked
+          # framework names; stripping alone must not hide test registration.
+          if grep -Ein 'integration_test|IntegrationTestPlugin' "$registrant" "$RUNNER_TEMP/bt-ios-release-linked.txt" ||
+             grep -aEq 'IntegrationTestPlugin|integration_test' "$binary" ||
+             test -s "$RUNNER_TEMP/bt-ios-release-test-paths.txt"; then
+            echo '::error::Integration test plugin detected in iOS release; isolate it before signing'
+            exit 1
+          fi
+          git diff --exit-code -- pubspec.yaml pubspec.lock
+          echo 'BT_IOS_UNSIGNED_RELEASE_PASS: arm64 build and test plugin checks'
+      # No app/IPA upload, deployment, or App Store action.
