@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:bear_trail/core/native_session_owner.dart';
 import 'package:bear_trail/core/native_session_rotation.dart';
 import 'package:bear_trail/core/native_session_storage.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -187,5 +189,120 @@ void main() {
     f.secure.ignoreDeletes = true;
     await expectLater(owner.deleteRecord(), throwsStateError);
     expect(await f.fresh().restoreVerified(f.verify), isNull);
+  });
+
+  test('owner accepts, rotates once, and invalidates old handle', () async {
+    final f = _Fixture();
+    final revoked = <String>[];
+    var rotations = 0;
+    final owner = NativeSessionOwner(
+      storage: f.fresh(),
+      verifyAccount: (_) async => 'fixture',
+      rotateToken: (token, {required expiresAt}) async {
+        rotations++;
+        expect(token, f.initial.token);
+        expect(expiresAt, f.initial.expiresAt);
+        return List.filled(64, 'b').join();
+      },
+      revokeToken: (token) async => revoked.add(token),
+      nowMilliseconds: () => f.now,
+    );
+    final first = await owner.acceptVerified(f.initial);
+    expect(owner.isCurrent(first), isTrue);
+    final successor = await owner.rotate(first);
+    expect(owner.isCurrent(first), isFalse);
+    expect(owner.isCurrent(successor), isTrue);
+    await expectLater(owner.rotate(first), throwsStateError);
+    expect(rotations, 1);
+    final logout = owner.logout();
+    expect(owner.isCurrent(successor), isFalse);
+    final result = await logout;
+    expect(result.restoreBlocked && result.recordDeleted, isTrue);
+    expect(result.logoutCompleted, isTrue);
+    expect(revoked, [successor.token]);
+    expect(await f.fresh().restoreVerified(f.verify), isNull);
+  });
+
+  test('owner logout wins over in-flight verification', () async {
+    final f = _Fixture();
+    final entered = Completer<void>();
+    final reply = Completer<String?>();
+    final revoked = <String>[];
+    final owner = NativeSessionOwner(
+      storage: f.fresh(),
+      verifyAccount: (_) {
+        entered.complete();
+        return reply.future;
+      },
+      rotateToken: (_, {required expiresAt}) async => throw StateError('unused'),
+      revokeToken: (token) async => revoked.add(token),
+      nowMilliseconds: () => f.now,
+    );
+    final login = owner.acceptVerified(f.initial);
+    final rejected = expectLater(login, throwsA(isA<NativeRotationFailure>()));
+    await entered.future;
+    final logout = owner.logout();
+    reply.complete('fixture');
+    await rejected;
+    await logout;
+    expect(owner.current, isNull);
+    expect(revoked, [f.initial.token]);
+    expect(await f.fresh().restoreVerified(f.verify), isNull);
+  });
+
+  test('owner logout wins over in-flight rotation', () async {
+    final f = _Fixture();
+    final entered = Completer<void>();
+    final reply = Completer<String>();
+    final revoked = <String>[];
+    final owner = NativeSessionOwner(
+      storage: f.fresh(),
+      verifyAccount: (_) async => 'fixture',
+      rotateToken: (_, {required expiresAt}) {
+        entered.complete();
+        return reply.future;
+      },
+      revokeToken: (token) async => revoked.add(token),
+      nowMilliseconds: () => f.now,
+    );
+    final first = await owner.acceptVerified(f.initial);
+    final rotation = owner.rotate(first);
+    final rejected = expectLater(rotation, throwsA(isA<NativeRotationFailure>()));
+    await entered.future;
+    final logout = owner.logout();
+    expect(owner.isCurrent(first), isFalse);
+    reply.complete(List.filled(64, 'b').join());
+    await rejected;
+    await logout;
+    expect(owner.current, isNull);
+    expect(revoked, [first.token]);
+    expect(await f.fresh().restoreVerified(f.verify), isNull);
+  });
+
+  test('owner rejects expired handle and blocks rejected restoration', () async {
+    final f = _Fixture();
+    await f.commit();
+    final owner = NativeSessionOwner(
+      storage: f.fresh(),
+      verifyAccount: (_) async => 'different',
+      rotateToken: (_, {required expiresAt}) async => throw StateError('unused'),
+      revokeToken: (_) async {},
+      nowMilliseconds: () => f.now,
+    );
+    expect(await owner.restore(), isNull);
+    expect(await f.fresh().restoreVerified(f.verify), isNull);
+    expect(owner.current, isNull);
+    final fresh = NativeSessionOwner(
+      storage: f.fresh(),
+      verifyAccount: f.verify,
+      rotateToken: (_, {required expiresAt}) async => throw StateError('unused'),
+      revokeToken: (_) async {},
+      nowMilliseconds: () => f.now,
+    );
+    final record = await fresh.acceptVerified(f.initial);
+    f.now = record.expiresAt;
+    expect(fresh.isCurrent(record), isFalse);
+    await expectLater(fresh.rotate(record), throwsStateError);
+    await fresh.logout();
   });
 }

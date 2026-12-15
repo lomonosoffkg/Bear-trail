@@ -1,0 +1,197 @@
+import 'dart:async';
+
+import 'native_session_rotation.dart';
+import 'native_session_storage.dart';
+
+/// Single in-process owner of the isolated native session modules.
+/// The composition root must supply a trusted server identity verifier and
+/// must use this owner exclusively for its storage namespace. It must not
+/// expose cached credentials or retain a handle after [isCurrent] is false.
+/// No production endpoint or login provider is selected here.
+class NativeSessionOwner {
+  NativeSessionOwner({
+    required this.storage,
+    required this.verifyAccount,
+    required this.rotateToken,
+    required this.revokeToken,
+    int Function()? nowMilliseconds,
+  }) : _now = nowMilliseconds ?? _systemNow;
+
+  final NativeSessionStorage storage;
+  final Future<String?> Function(String token) verifyAccount;
+  final Future<String> Function(String token, {required int expiresAt})
+      rotateToken;
+  final Future<void> Function(String token) revokeToken;
+  final int Function() _now;
+  Future<void> _tail = Future<void>.value();
+  int _generation = 0;
+  NativeSessionRecord? _record;
+  String? _revocationToken;
+
+  static int _systemNow() => DateTime.now().millisecondsSinceEpoch;
+
+  NativeSessionRecord? get current {
+    final record = _record;
+    return record != null && record.expiresAt > _now() ? record : null;
+  }
+
+  bool isCurrent(NativeSessionRecord handle) => identical(current, handle);
+
+  Future<T> _serialize<T>(Future<T> Function() operation) {
+    final result = _tail.then((_) => operation());
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
+
+  void _check(int generation) {
+    if (generation != _generation) {
+      throw StateError('native_session_superseded');
+    }
+  }
+
+  void _requireEmpty() {
+    if (_record != null || _revocationToken != null) {
+      throw StateError('native_session_already_owned');
+    }
+  }
+
+  Future<void> _verify(NativeSessionRecord record, int generation) async {
+    _check(generation);
+    if (record.expiresAt <= _now() ||
+        await verifyAccount(record.token) != record.accountId ||
+        record.expiresAt <= _now()) {
+      throw StateError('native_session_verification_failed');
+    }
+    _check(generation);
+  }
+
+  /// Accept a record only from an explicitly trusted login provider. The
+  /// server verifier still has to confirm its identity before persistence.
+  Future<NativeSessionRecord> acceptVerified(NativeSessionRecord record) {
+    final generation = _generation;
+    return _serialize(() async {
+      _check(generation);
+      _requireEmpty();
+      _revocationToken = record.token;
+      try {
+        await storage.blockRestore();
+        await _verify(record, generation);
+        await storage.saveRecord(record);
+        _check(generation);
+        await storage.activateRestore();
+        _check(generation);
+        if (record.expiresAt <= _now()) {
+          throw StateError('native_session_expired');
+        }
+        return _record = record;
+      } catch (_) {
+        throw await _cleanup();
+      }
+    });
+  }
+
+  Future<NativeSessionRecord?> restore() {
+    final generation = _generation;
+    return _serialize(() async {
+      _check(generation);
+      _requireEmpty();
+      try {
+        final record = await storage.restoreVerified((token) async {
+          _revocationToken = token;
+          return verifyAccount(token);
+        });
+        _check(generation);
+        if (record == null) {
+          // A rejected cached identity must not silently become usable later.
+          await storage.blockRestore();
+          await storage.deleteRecord();
+          _revocationToken = null;
+          return null;
+        }
+        return _record = record;
+      } catch (_) {
+        throw await _cleanup();
+      }
+    });
+  }
+
+  /// Explicit rotation only. A second request using the old handle fails;
+  /// no automatic retry is attempted on an ambiguous network result.
+  Future<NativeSessionRecord> rotate(NativeSessionRecord handle) {
+    final generation = _generation;
+    return _serialize(() async {
+      _check(generation);
+      if (!isCurrent(handle)) throw StateError('stale_native_session');
+      final rotation = NativeSessionRotation(
+        current: handle,
+        invalidate: () => _record = null,
+        blockRestore: storage.blockRestore,
+        rotateToken: rotateToken,
+        verifyAccount: (token) async {
+          _check(generation);
+          final id = await verifyAccount(token);
+          _check(generation);
+          return id;
+        },
+        saveRecord: (record) async {
+          _check(generation);
+          await storage.saveRecord(record);
+          _check(generation);
+        },
+        activateRestore: () async {
+          _check(generation);
+          await storage.activateRestore();
+          _check(generation);
+        },
+        deleteRecord: storage.deleteRecord,
+        logout: revokeToken,
+        nowMilliseconds: _now,
+      );
+      try {
+        final successor = await rotation.rotate();
+        _check(generation);
+        _revocationToken = successor.token;
+        return _record = successor;
+      } on NativeRotationFailure {
+        // Rotation already attempted all three independent cleanup steps.
+        _revocationToken = null;
+        rethrow;
+      } catch (_) {
+        throw await _cleanup();
+      }
+    });
+  }
+
+  /// Synchronously invalidate handles, then serialize durable cleanup behind
+  /// the in-flight operation. This is not an OS crash-durability guarantee.
+  /// A completed remote request is not proof of server revocation.
+  Future<NativeRotationFailure> logout() {
+    _generation++;
+    _record = null;
+    return _serialize(_cleanup);
+  }
+
+  static Future<bool> _attempt(Future<void> Function() action) async {
+    try {
+      await action();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<NativeRotationFailure> _cleanup() async {
+    _record = null;
+    final token = _revocationToken;
+    _revocationToken = null;
+    final blocked = await _attempt(storage.blockRestore);
+    final deleted = await _attempt(storage.deleteRecord);
+    final loggedOut = token != null &&
+        await _attempt(() => revokeToken(token));
+    return NativeRotationFailure(
+      restoreBlocked: blocked,
+      recordDeleted: deleted,
+      logoutCompleted: loggedOut,
+    );
+  }
+}
