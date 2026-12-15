@@ -1,0 +1,9 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {Script} from 'node:vm';
+import {prepare,port} from './prepare-private-gpx-lazy-port.mjs';
+const input=readFileSync(new URL('./fixtures/production-307ab80.html',import.meta.url));
+test('pinned source, output scripts parse, unrelated production assets and code retained',()=>{const out=prepare(input),source=input.toString('utf8');const scripts=s=>[...s.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(m=>m[1]);const a=scripts(source),b=scripts(out);assert.equal(a.length,b.length);for(let i=0;i<a.length;i++){new Script(b[i]);if(!a[i].includes("getElementById('gpxFile')"))assert.equal(a[i],b[i]);}for(const fragment of ['toyota-4runner-960.e06ec2d80c4b.jpg','jeep-rubicon-front-960.84cc12bea052.jpg','/assets/vendor/leaflet-1.9.4/leaflet.js','mapPrivacyToggle','privateMode=true','if(local)enablePrivate();const doc'])assert.ok(out.includes(fragment),fragment);assert.equal((out.match(/https:\/\/wa\.me\/message\/FWLP27IPSRIPC1/g)||[]).length,2);assert.equal(out.match(/<section id="fleet">[\s\S]*?<\/section>/)[0],source.match(/<section id="fleet">[\s\S]*?<\/section>/)[0]);});
+test('reject changed source bytes',()=>assert.throws(()=>prepare(Buffer.concat([input,Buffer.from(' ')])),/Unexpected production blob/));
+test('reject changed privacy anchors',()=>{for(const anchor of ["let map,layer,segments=[],revision=0;","if(current!==revision)return;const doc=new DOMParser()","apply.onclick=()=>{const f=file.files[0]","L.control.layers({'Обычная карта':street,'Рельеф':topo},{'GPX-маршрут':tracks}).addTo(map);map.bearTracks=tracks;"])assert.throws(()=>port(input.toString().replace(anchor,'BROKEN')),/Expected one occurrence/);});

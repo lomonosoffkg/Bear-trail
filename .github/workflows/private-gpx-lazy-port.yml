@@ -1,0 +1,44 @@
+name: Production lazy GPX port (no deployment)
+on:
+  pull_request:
+    paths:
+      - 'release/prepare-private-gpx-lazy-port.mjs'
+      - 'release/private-gpx-lazy-port.test.mjs'
+      - 'release/private-gpx-lazy-browser.mjs'
+      - 'release/fixtures/production-307ab80.html'
+      - '.github/workflows/private-gpx-lazy-port.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test release/private-gpx-lazy-port.test.mjs
+      - name: Prepare disposable local candidate
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/bt-lazy/assets/vendor/leaflet-1.9.4
+          node release/prepare-private-gpx-lazy-port.mjs release/fixtures/production-307ab80.html > /tmp/bt-lazy/index.html
+          cp -R website/vendor/leaflet/. /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/
+          npm install --no-audit --no-fund @playwright/test@1.51.1 leaflet@1.9.4
+          cmp /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/leaflet.js node_modules/leaflet/dist/leaflet.js
+          cmp /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/leaflet.css node_modules/leaflet/dist/leaflet.css
+      - name: Local browser privacy regression
+        env:
+          BT_TEST_BROWSER: ${{ matrix.browser }}
+        run: |
+          npx playwright install --with-deps "$BT_TEST_BROWSER"
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/bt-lazy &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in {1..20}; do if curl -fsS http://127.0.0.1:8765/ -o /dev/null; then break; fi; sleep 1; done
+          node release/private-gpx-lazy-browser.mjs

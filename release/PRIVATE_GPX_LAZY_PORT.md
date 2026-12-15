@@ -1,0 +1,7 @@
+# Private GPX port to lazy map production — 16 December 2026
+
+Production main changed to `307ab801ec2e7e5ce631205d5a295226c428c124` (index Git blob `90aafa7f2c18d390b011475ec7db43e7b623d99b`), Workers Builds check 152831581506. The old combined candidate and SEO patches pinned to 8a6ee1a must not be applied to production. This new offline port preserves the actual responsive licensed fleet photos, local versioned Leaflet and lazy loader. It does NOT apply SEO or Tosor changes yet. It is NOT a deployment artifact.
+
+`node release/prepare-private-gpx-lazy-port.mjs release/fixtures/production-307ab80.html > /tmp/candidate.html`
+
+Privacy defaults before library load; online tiles require explicit informed consent; private file selection and completion both turn off external layers before bounds are fitted. Historical local overlay also turns off external layers. Weather/POI disabled privately. An explicit public GPX fetch requires confirmation in private mode, with no local file sent. No satellite button added. On lazy-load failure privacy state is reset and controls removed before retry. Existing KML works before map loads. Fixture is public production HTML, not personal GPX. Preserve production asset directory as-is when staging the candidate; no network access to production during tests. Static and browser CI are mandatory before any release authorization. Rebase SEO and Tosor on this new source separately.
