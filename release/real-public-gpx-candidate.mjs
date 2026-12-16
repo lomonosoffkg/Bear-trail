@@ -43,6 +43,8 @@ for(const [name,engine,options] of [['desktop',chromium,{viewport:{width:1280,he
    const r=route.request(),u=new URL(r.url());
    if(u.origin===origin&&u.search===''&&allowed.has(u.pathname)&&r.method()==='GET'&&r.postDataBuffer()===null&&!['fetch','xhr','ping'].includes(r.resourceType()))return route.continue();
    if((replay||simulateFailure)&&u.href===source&&r.method()==='GET'&&r.postDataBuffer()===null&&r.resourceType()==='fetch'){
+    const headers=await r.allHeaders();
+    assert.ok(!headers.cookie&&!headers.authorization&&!headers.referer,'Public fetch must not send credentials or referrer');
     publicRequests.push(r.method());
     if(simulateFailure)return route.abort('failed');
     return route.fulfill({status:200,contentType:'application/gpx+xml',headers:{'access-control-allow-origin':origin},body:data});
@@ -79,6 +81,12 @@ for(const [name,engine,options] of [['desktop',chromium,{viewport:{width:1280,he
   await page.waitForFunction(()=>document.querySelector('#gpsStatus').textContent.includes('выберите файл вручную'));
   await checkExport(page,[[[20.1,10.1],[20.2,10.2]]]);
   assert.equal(await button.isEnabled(),true);
+  const manual=page.locator('#gpsStatus #publicGpxManualDownload');
+  assert.equal(await manual.count(),1);
+  assert.equal(await manual.getAttribute('href'),source);
+  assert.equal(await manual.getAttribute('target'),'_blank');
+  assert.equal(await manual.getAttribute('rel'),'noopener noreferrer');
+  assert.equal(await manual.getAttribute('referrerpolicy'),'no-referrer');
   assert.deepEqual(publicRequests,['GET']);assert.deepEqual(denied,[]);assert.deepEqual(errors,[]);
   console.log('REAL_PUBLIC_NETWORK_FALLBACK_PASS '+name+' previous track retained and exportable');
   simulateFailure=false;
@@ -86,6 +94,7 @@ for(const [name,engine,options] of [['desktop',chromium,{viewport:{width:1280,he
   page.once('dialog',d=>d.accept());await button.click();
   await page.waitForFunction(n=>document.querySelector('#gpsStatus').textContent==='Загружено точек: '+n,expectedCount);
   replay=false;
+  assert.equal(await page.locator('#publicGpxManualDownload').count(),0,'Stale manual link after successful retry');
   await checkExport(page,expected);
   await page.waitForTimeout(500);
   assert.deepEqual(publicRequests,['GET','GET']);assert.deepEqual(denied,[]);assert.deepEqual(errors,[]);
