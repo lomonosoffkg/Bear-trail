@@ -42,15 +42,40 @@ class RoutesView extends StatelessWidget {
               if (!store.canOpenRoute(routeId)) {
                 return;
               }
-              final id = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
-                title: Text(t('routeCars')),
-                children: [
-                  for (final car in store.cars)
-                    if (car['active'] == true)
-                      SimpleDialogOption(onPressed: () => Navigator.pop(context, car['id'] as String),
-                        child: Text('${car['model']} · ${car['edition']}')),
-                ],
-              ));
+              final id = await showDialog<String>(
+                context: context,
+                builder: (dialogContext) => ListenableBuilder(
+                  listenable: store,
+                  builder: (context, _) {
+                    if (!store.canOpenRoute(routeId)) {
+                      return SimpleDialog(
+                        title: Text(store.t('notFound')),
+                        children: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext),
+                            child: Text(store.t('close')),
+                          ),
+                        ],
+                      );
+                    }
+                    return SimpleDialog(
+                      title: Text(store.t('routeCars')),
+                      children: [
+                        for (final car in store.cars)
+                          if (car['active'] == true)
+                            SimpleDialogOption(
+                              onPressed: () {
+                                if (store.canOpenRoute(routeId)) {
+                                  Navigator.pop(dialogContext, car['id'] as String);
+                                }
+                              },
+                              child: Text('${car['model']} · ${car['edition']}'),
+                            ),
+                      ],
+                    );
+                  },
+                ),
+              );
               if (id == null || !context.mounted || !store.canOpenRoute(routeId)) {
                 return;
               }

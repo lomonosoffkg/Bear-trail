@@ -67,3 +67,9 @@ production endpoint, data migration or deployment is configured here.
 Lifecycle hardening: disposed TrailStore instances cannot restart visibility
 polling or notify listeners. A pending response is invalidated on disposal.
 The regression uses a synthetic delayed response and no real network.
+
+The route-origin vehicle picker also listens to TrailStore while its modal
+is open. A closed route hides the selectable cars immediately on a policy
+notification; a fresh allowed projection can restore them. Selection and
+navigation each recheck the route. Existing bookings are unaffected. The
+widget regression uses a synthetic route and no production network.

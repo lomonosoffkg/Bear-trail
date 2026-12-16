@@ -199,6 +199,20 @@ void main() {
     await tester.tap(choose);
     await tester.pumpAndSettle();
     expect(find.byType(SimpleDialogOption), findsNWidgets(4));
+    // A route can close while the separate modal is already displayed.
+    allowed = ['routes'];
+    revision++;
+    await store.refreshVisibility();
+    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialog), findsOneWidget);
+    expect(find.byType(SimpleDialogOption), findsNothing);
+    expect(store.canOpenRoute('synthetic-ui-route'), isFalse);
+    // The modal may offer cars again only after a fresh allowed projection.
+    allowed = ['routes', 'synthetic-ui-route'];
+    revision++;
+    await store.refreshVisibility();
+    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialogOption), findsNWidgets(4));
     await tester.tap(find.byType(SimpleDialogOption).first);
     await tester.pumpAndSettle();
     expect(find.byType(VehicleView), findsOneWidget);
