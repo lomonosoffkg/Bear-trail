@@ -210,6 +210,27 @@ void main() {
     expect(f.reads, 0);
   });
 
+  test('observed expiry and clock rollback discard a pending history reply', () async {
+    final f = _Fixture();
+    final store = await f.login();
+    addTearDown(store.dispose);
+    final session = store.bookingHistorySession!;
+    final pending = store.loadBookingHistory(session);
+    final rejected = expectLater(pending, throwsStateError);
+    expect(f.reads, 1);
+
+    f.now = f.record.expiresAt;
+    expect(store.bookingHistorySession, isNull);
+    f.now = 1000;
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    f.history.complete({'rows': [], 'nextCursor': null});
+    await rejected;
+    expect(await store.logout(), isTrue);
+    expect(f.revoked, [f.record.token]);
+    expect(f.secure.values, isEmpty);
+  });
+
   test('expiry during journal persistence prevents a reservation', () async {
     final f = _Fixture();
     final store = await f.login();

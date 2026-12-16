@@ -32,7 +32,14 @@ class NativeSessionOwner {
 
   NativeSessionRecord? get current {
     final record = _record;
-    return record != null && record.expiresAt > _now() ? record : null;
+    if (record == null) return null;
+    if (record.expiresAt <= _now()) {
+      // Once observed expired, a wall-clock rollback must not resurrect
+      // this handle. Retain the revocation token for durable logout cleanup.
+      _record = null;
+      return null;
+    }
+    return record;
   }
 
   bool isCurrent(NativeSessionRecord handle) => identical(current, handle);

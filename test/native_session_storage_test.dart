@@ -302,6 +302,10 @@ void main() {
     final record = await fresh.acceptVerified(f.initial);
     f.now = record.expiresAt;
     expect(fresh.isCurrent(record), isFalse);
+    // A clock adjustment after observed expiry cannot revive the old handle.
+    f.now = 1000;
+    expect(fresh.current, isNull);
+    expect(fresh.isCurrent(record), isFalse);
     await expectLater(fresh.rotate(record), throwsStateError);
     await fresh.logout();
   });
