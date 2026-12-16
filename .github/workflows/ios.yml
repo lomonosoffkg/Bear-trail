@@ -25,7 +25,8 @@ jobs:
   ios:
     # The macOS 15 Intel queue repeatedly timed out before a runner started.
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    # Allow the same 15-minute cold boot budget as the booking workflow.
+    timeout-minutes: 55
     steps:
       - name: Record iOS simulator environment
         run: |
@@ -49,7 +50,8 @@ jobs:
           codesign -d --entitlements :- build/ios/iphonesimulator/Runner.app > "$RUNNER_TEMP/ios-smoke/entitlements.plist" 2> "$RUNNER_TEMP/ios-smoke/codesign.txt"
           cat "$RUNNER_TEMP/ios-smoke/entitlements.plist"
       - name: Boot an available iPhone simulator
-        timeout-minutes: 8
+        # The 8-minute deadline expired during Apple data migration, before install.
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
@@ -78,7 +80,7 @@ jobs:
           if [ "$bt_ios_state" != 'Booted' ]; then
             xcrun simctl boot "$bt_ios_udid"
           fi
-          xcrun simctl bootstatus "$bt_ios_udid" -b
+          xcrun simctl bootstatus "$bt_ios_udid" -b 2>&1 | tee "$RUNNER_TEMP/ios-smoke/boot.log"
       - name: Install Runner and confirm app container
         timeout-minutes: 6
         shell: bash
@@ -189,10 +191,31 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          if [ ! -s "$RUNNER_TEMP/ios-smoke/simulator.png" ]; then
-            xcrun simctl io "$BT_IOS_UDID" screenshot "$RUNNER_TEMP/ios-smoke/simulator.png" || true
-          fi
-          xcrun simctl spawn "$BT_IOS_UDID" log show --style compact --last 3m --predicate 'process == "Runner"' > "$RUNNER_TEMP/ios-smoke/runner.log" 2>&1 || true
+          python3 - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP']) / 'ios-smoke'
+          udid = os.environ['BT_IOS_UDID']
+          # Bound each diagnostic independently: an unbooted simulator must
+          # not consume the entire diagnostics step or prevent log collection.
+          commands = {
+              'booted-devices.txt': ['xcrun', 'simctl', 'list', 'devices', 'booted'],
+              'runner.log': ['xcrun', 'simctl', 'spawn', udid, 'log', 'show',
+                             '--style', 'compact', '--last', '3m',
+                             '--predicate', 'process == "Runner"'],
+          }
+          if not (root / 'simulator.png').is_file():
+              commands['diagnostic-screenshot.txt'] = [
+                  'xcrun', 'simctl', 'io', udid, 'screenshot', str(root / 'simulator.png')]
+          for name, command in commands.items():
+              try:
+                  result = subprocess.run(command, capture_output=True, text=True,
+                                          errors='replace', timeout=20)
+                  (root / name).write_text(
+                      f'exit={result.returncode}\n' + (result.stdout + result.stderr)[-128000:])
+              except subprocess.TimeoutExpired:
+                  (root / name).write_text('diagnostic timed out\n')
+          PY
       - name: Upload simulator evidence
         if: always()
         uses: actions/upload-artifact@v4
