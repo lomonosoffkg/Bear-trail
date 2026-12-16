@@ -45,35 +45,44 @@ class _BookingRecoveryDialogState extends State<_BookingRecoveryDialog> {
 
   Future<void> perform(QuotedRecoveryAction action) async {
     final store = widget.store;
-    if (waiting || store.busy || !store.isCurrentQuotedRecovery(widget.view)) {
-      return;
-    }
+    final view = widget.view;
+    final retry = action == QuotedRecoveryAction.retry;
+    bool allowed() => !waiting && !store.busy &&
+        (retry ? store.canRetryQuotedRecovery(view)
+            : store.isCurrentQuotedRecovery(view));
+    if (!allowed()) return;
     if (action != QuotedRecoveryAction.check) {
-      final retry = action == QuotedRecoveryAction.retry;
+      String explanation() {
+        if (!store.isCurrentQuotedRecovery(view)) return store.t('forbidden');
+        if (!retry) return store.t('quoteRecoveryAbandonHint');
+        if (!store.canRetryQuotedRecovery(view)) return store.t('quoteRouteClosed');
+        return '${store.t('quoteRecoveryRetryHint')}\n$amount';
+      }
+
       final agreed = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(store.t(retry ? 'quoteRecoveryRetry' : 'quoteRecoveryAbandon')),
-          content: Text(
-            retry ? '${store.t('quoteRecoveryRetryHint')}\n$amount'
-                : store.t('quoteRecoveryAbandonHint'),
+        builder: (dialogContext) => ListenableBuilder(
+          listenable: store,
+          builder: (_, _) => AlertDialog(
+            scrollable: true,
+            title: Text(store.t(retry ? 'quoteRecoveryRetry' : 'quoteRecoveryAbandon')),
+            content: Text(explanation()),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(store.t('close')),
+              ),
+              FilledButton(
+                key: const Key('recovery-confirm-action'),
+                onPressed: allowed() ? () => Navigator.of(dialogContext).pop(true) : null,
+                child: Text(store.t('confirm')),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(store.t('close')),
-            ),
-            FilledButton(
-              key: const Key('recovery-confirm-action'),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(store.t('confirm')),
-            ),
-          ],
         ),
       );
-      if (!mounted || agreed != true || store.busy ||
-          !store.isCurrentQuotedRecovery(widget.view)) {
+      if (!mounted || agreed != true || !allowed()) {
         return;
       }
     }
@@ -82,7 +91,7 @@ class _BookingRecoveryDialogState extends State<_BookingRecoveryDialog> {
       failed = false;
       result = null;
     });
-    final value = await store.resolveQuotedRecovery(widget.view, action);
+    final value = await store.resolveQuotedRecovery(view, action);
     if (!mounted) return;
     setState(() {
       waiting = false;
@@ -115,6 +124,7 @@ class _BookingRecoveryDialogState extends State<_BookingRecoveryDialog> {
       final store = widget.store;
       final t = store.t;
       final current = store.isCurrentQuotedRecovery(widget.view);
+      final canRetry = store.canRetryQuotedRecovery(widget.view);
       final enabled = current && !waiting && !store.busy;
       final intent = widget.view.intent;
       final status = result?['status'];
@@ -131,7 +141,7 @@ class _BookingRecoveryDialogState extends State<_BookingRecoveryDialog> {
                   const SizedBox(height: 8),
                   Text(amount, key: const Key('recovery-original-total')),
                   const SizedBox(height: 8),
-                  Text(t('quoteRecoveryHint')),
+                  Text(t(status == null && !canRetry ? 'quoteRouteClosed' : 'quoteRecoveryHint')),
                   if (waiting) const LinearProgressIndicator(),
                   if (failed) Text(t('quoteRecoveryUnknown')),
                   if (status != null)
@@ -152,7 +162,9 @@ class _BookingRecoveryDialogState extends State<_BookingRecoveryDialog> {
                     ),
                     OutlinedButton(
                       key: const Key('recovery-retry'),
-                      onPressed: enabled ? () => perform(QuotedRecoveryAction.retry) : null,
+                      onPressed: enabled && canRetry
+                          ? () => perform(QuotedRecoveryAction.retry)
+                          : null,
                       child: Text(t('quoteRecoveryRetry')),
                     ),
                     OutlinedButton(

@@ -230,6 +230,11 @@ const words = <String, List<String>>{
     'Баштапкы өтүнмө сакталган. Жаңысын түзүүдөн мурда абалын текшериңиз.',
   ],
   'quoteRecoveryCheck': ['Проверить статус', 'Check status', 'Абалын текшерүү'],
+  'quoteRouteClosed': [
+    'Маршрут недоступен. Вы можете проверить статус заявки или отказаться от неё.',
+    'This route is unavailable. You can check the request status or abandon the request.',
+    'Маршрут жеткиликсиз. Өтүнмөнүн абалын текшерип же андан баш тарта аласыз.',
+  ],
   'quoteRecoveryRetry': ['Повторить исходную заявку', 'Retry original request', 'Баштапкы өтүнмөнү кайталоо'],
   'quoteRecoveryAbandon': ['Отказаться от заявки', 'Abandon unresolved request', 'Аяктабаган өтүнмөдөн баш тартуу'],
   'quoteRecoveryRetryHint': [

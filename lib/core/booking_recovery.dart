@@ -98,6 +98,7 @@ class BookingRecoveryJournal {
     RentalQuote quote, {
     required int acceptedTotalMinor,
     required String acceptedCurrency,
+    void Function()? ensureAllowed,
   }) => _exclusive(() async {
     client.validateAcceptance(
       quote,
@@ -115,6 +116,7 @@ class BookingRecoveryJournal {
     });
     // The storage read above may have taken long enough to expire the quote.
     // Do not persist a new unresolved intent when no write can be attempted.
+    ensureAllowed?.call();
     client.validateAcceptance(
       quote,
       acceptedTotalMinor: acceptedTotalMinor,
@@ -122,15 +124,16 @@ class BookingRecoveryJournal {
     );
     // If protected storage is unavailable, do not send the reservation.
     await write(_key, record);
-    // Expiry during persistence is also a provable local rejection: no
-    // reservation call has started. Do not catch errors from reserve itself.
+    // A local policy or quote rejection during persistence is safe to undo.
+    // Keep reserve outside the catch: any network failure can be ambiguous.
     try {
+      ensureAllowed?.call();
       client.validateAcceptance(
         quote,
         acceptedTotalMinor: acceptedTotalMinor,
         acceptedCurrency: acceptedCurrency,
       );
-    } on StateError {
+    } catch (_) {
       if (await read(_key) == record) await remove(_key);
       rethrow;
     }
@@ -167,6 +170,7 @@ class BookingRecoveryJournal {
     required int acceptedTotalMinor,
     required String acceptedCurrency,
     BookingRecoveryIntent? expected,
+    void Function()? ensureAllowed,
   }) => _exclusive(() async {
     _observed = null;
     final record = await read(_key);
@@ -176,6 +180,9 @@ class BookingRecoveryJournal {
     if (saved.totalMinor != acceptedTotalMinor || acceptedCurrency != 'KGS') {
       throw StateError('quote_required');
     }
+    // Policy can expire while reading protected storage. A rejected replay
+    // must leave the original ambiguous intent available for reconciliation.
+    ensureAllowed?.call();
     final result = await client.retryAccepted(
       saved.terms,
       acceptedTotalMinor: acceptedTotalMinor,

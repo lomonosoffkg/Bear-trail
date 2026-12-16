@@ -23,9 +23,15 @@ permissions:
 
 jobs:
   ios:
-    runs-on: macos-15-intel
+    # The macOS 15 Intel queue repeatedly timed out before a runner started.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
+      - name: Record iOS simulator environment
+        run: |
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:

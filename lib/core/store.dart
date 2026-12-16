@@ -190,23 +190,29 @@ class TrailStore extends ChangeNotifier {
       }
       final journal = _currentQuotedJournal();
       final session = _quotedSession!;
+      void ensureAllowed() {
+        if (_token != session.token || user?['id'] != session.accountId ||
+            user?['role'] != 'client' ||
+            (routeId != null && !canOpenRoute(routeId))) {
+          throw const TrailError('forbidden');
+        }
+      }
+
       if (await journal.hasUnresolved()) {
         throw const TrailError('quoteRecoveryRequired');
       }
+      ensureAllowed();
       final quote = await journal.client.quote(RentalTerms(
         id: _newRentalId(), carId: carId, startDay: startDay,
         endDay: endDay, routeId: routeId,
       ));
-      if (!_sessionValid) throw const TrailError('forbidden');
+      ensureAllowed();
       if (!await confirm(quote)) return;
-      if (_token != session.token || user?['id'] != session.accountId ||
-          user?['role'] != 'client' ||
-          (routeId != null && !canOpenRoute(routeId))) {
-        throw const TrailError('forbidden');
-      }
+      ensureAllowed();
       result = await journal.submit(quote,
         acceptedTotalMinor: quote.totalMinor,
         acceptedCurrency: quote.currency,
+        ensureAllowed: ensureAllowed,
       );
       if (!_sessionValid) throw const TrailError('forbidden');
     });
@@ -237,6 +243,12 @@ class TrailStore extends ChangeNotifier {
         session.accountId == user?['id'];
   }
 
+  bool canRetryQuotedRecovery(QuotedRecoveryView view) {
+    final routeId = view.intent.terms.routeId;
+    return isCurrentQuotedRecovery(view) &&
+        (routeId == null || canOpenRoute(routeId));
+  }
+
   Future<QuotedRecoveryView?> inspectQuotedRecovery() async {
     QuotedRecoveryView? result;
     final ok = await _run(() async {
@@ -261,9 +273,14 @@ class TrailStore extends ChangeNotifier {
   ) async {
     BookingJson? result;
     final ok = await _run(() async {
-      if (!isCurrentQuotedRecovery(view)) {
-        throw const TrailError('forbidden');
+      void ensureAllowed() {
+        final allowed = action == QuotedRecoveryAction.retry
+            ? canRetryQuotedRecovery(view)
+            : isCurrentQuotedRecovery(view);
+        if (!allowed) throw const TrailError('forbidden');
       }
+
+      ensureAllowed();
       final intent = view.intent;
       final journal = view._journal;
       result = switch (action) {
@@ -272,6 +289,7 @@ class TrailStore extends ChangeNotifier {
           acceptedTotalMinor: intent.totalMinor,
           acceptedCurrency: intent.currency,
           expected: intent,
+          ensureAllowed: ensureAllowed,
         ),
         QuotedRecoveryAction.abandon =>
           await journal.abandonUnresolved(expected: intent),
