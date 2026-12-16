@@ -53,9 +53,15 @@ class _BookingRecoveryDialogState extends State<_BookingRecoveryDialog> {
     if (!allowed()) return;
     if (action != QuotedRecoveryAction.check) {
       String explanation() {
-        if (!store.isCurrentQuotedRecovery(view)) return store.t('forbidden');
-        if (!retry) return store.t('quoteRecoveryAbandonHint');
-        if (!store.canRetryQuotedRecovery(view)) return store.t('quoteRouteClosed');
+        if (!store.isCurrentQuotedRecovery(view)) {
+          return store.t('forbidden');
+        }
+        if (!retry) {
+          return store.t('quoteRecoveryAbandonHint');
+        }
+        if (!store.canRetryQuotedRecovery(view)) {
+          return store.t('quoteRouteClosed');
+        }
         return '${store.t('quoteRecoveryRetryHint')}\n$amount';
       }
 
