@@ -28,6 +28,7 @@ class VisibilitySession {
   bool _online = false;
   int _generation = 0;
   int _revision = 0;
+  int _lastNow = 0;
   _Snapshot? _snapshot;
 
   static int Function() _newClock() {
@@ -42,29 +43,47 @@ class VisibilitySession {
     _snapshot = null;
   }
 
+  // Keep the high-water mark even after a connection change or bad reading.
+  // An invalid clock must invalidate both cached policy and pending requests.
+  int? _observeClock() {
+    int? now;
+    try {
+      now = _now();
+    } catch (_) {
+      // A clock failure is treated like an invalid reading.
+    }
+    if (now == null || now < _lastNow || now > _maxSafeInteger) {
+      _generation++;
+      _snapshot = null;
+      return null;
+    }
+    _lastNow = now;
+    return now;
+  }
+
   bool visible(String id) {
+    if (!_online) return false;
+    final now = _observeClock();
+    if (now == null) return false;
     final snapshot = _snapshot;
-    final now = _now();
-    return _online &&
-        snapshot != null &&
-        now >= snapshot.received &&
-        now < snapshot.until &&
-        snapshot.ids.contains(id);
+    if (snapshot == null) return false;
+    if (now >= snapshot.until) {
+      _snapshot = null;
+      return false;
+    }
+    return now >= snapshot.received && snapshot.ids.contains(id);
   }
 
   Future<bool> refresh() async {
     if (!_online) return false;
-    final started = _now();
-    if (started < 0) {
-      _generation++;
-      _snapshot = null;
-      return false;
-    }
+    final started = _observeClock();
+    if (started == null) return false;
     final ticket = ++_generation;
     try {
       final payload = await _load(platform);
       if (!_online || ticket != _generation) return false;
-      final received = _now();
+      final received = _observeClock();
+      if (received == null) return false;
       _snapshot = null;
       if (payload is! Map<String, dynamic>) return false;
       final revision = payload['revision'];

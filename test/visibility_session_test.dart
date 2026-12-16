@@ -157,6 +157,94 @@ void main() {
     expect(session.visible('route1'), isFalse);
   });
 
+  for (final platform in VisibilityPlatform.values) {
+    test('${platform.name}: expired snapshot never revives', () async {
+      var now = 10;
+      var revision = 2;
+      final session = VisibilitySession(
+        platform,
+        (_) async => payload(
+          platform: platform.name,
+          revision: revision,
+          ttl: 50,
+        ),
+        monotonicMs: () => now,
+      );
+      session.setOnline(true);
+      expect(await session.refresh(), isTrue);
+      now = 60;
+      expect(session.visible('route1'), isFalse);
+      now = 59;
+      expect(session.visible('route1'), isFalse);
+      now = 60;
+      expect(session.visible('route1'), isFalse);
+      revision = 1;
+      expect(await session.refresh(), isFalse);
+      revision = 2;
+      expect(await session.refresh(), isTrue);
+      expect(session.visible('route1'), isTrue);
+    });
+
+    test('${platform.name}: clock regression invalidates pending response',
+        () async {
+      var now = 10;
+      final pending = Completer<Object?>();
+      var calls = 0;
+      final session = VisibilitySession(
+        platform,
+        (_) async {
+          if (calls++ == 1) return pending.future;
+          return payload(platform: platform.name, revision: 2);
+        },
+        monotonicMs: () => now,
+      );
+      session.setOnline(true);
+      expect(await session.refresh(), isTrue);
+      now = 30;
+      final request = session.refresh();
+      now = 29;
+      expect(session.visible('route1'), isFalse);
+      now = 40;
+      pending.complete(payload(platform: platform.name, revision: 2));
+      expect(await request, isFalse);
+      expect(session.visible('route1'), isFalse);
+      expect(await session.refresh(), isTrue);
+      expect(session.visible('route1'), isTrue);
+    });
+
+    test('${platform.name}: clock rollback at refresh and completion',
+        () async {
+      var now = 10;
+      var calls = 0;
+      final pending = Completer<Object?>();
+      final session = VisibilitySession(
+        platform,
+        (_) async {
+          if (calls++ == 1) return pending.future;
+          return payload(platform: platform.name);
+        },
+        monotonicMs: () => now,
+      );
+      session.setOnline(true);
+      expect(await session.refresh(), isTrue);
+      now = 40;
+      expect(session.visible('route1'), isTrue);
+      now = 39;
+      expect(await session.refresh(), isFalse);
+      expect(calls, 1);
+      now = 40;
+      final request = session.refresh();
+      now = 50;
+      expect(session.visible('route1'), isFalse);
+      now = 49;
+      pending.complete(payload(platform: platform.name));
+      expect(await request, isFalse);
+      now = 50;
+      expect(session.visible('route1'), isFalse);
+      expect(await session.refresh(), isTrue);
+    });
+  }
+
   test('public endpoint only contains platform, no credentials', () {
     final http = PublicVisibilityHttp(Uri.parse('https://example.test'));
     expect(http.endpoint(VisibilityPlatform.android).toString(),
