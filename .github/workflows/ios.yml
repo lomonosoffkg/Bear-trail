@@ -39,18 +39,9 @@ jobs:
           flutter-version: '3.38.9'
           cache: true
       - run: flutter pub get --enforce-lockfile
-      # Keep normal simulator ad-hoc signing enabled so Keychain entitlements
-      # are embedded; no device signing, distribution certificate or publication.
-      - run: flutter build ios --simulator --debug --no-pub --dart-define=BEAR_CI_SMOKE=true
-      - name: Inspect simulator signing and entitlements
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/ios-smoke"
-          codesign -d --entitlements :- build/ios/iphonesimulator/Runner.app > "$RUNNER_TEMP/ios-smoke/entitlements.plist" 2> "$RUNNER_TEMP/ios-smoke/codesign.txt"
-          cat "$RUNNER_TEMP/ios-smoke/entitlements.plist"
       - name: Boot an available iPhone simulator
-        # The 8-minute deadline expired during Apple data migration, before install.
+        # Boot before compiling, matching the successful booking workflow.
+        # Migration timed out even with 15 minutes when boot followed Xcode.
         timeout-minutes: 15
         shell: bash
         run: |
@@ -81,6 +72,17 @@ jobs:
             xcrun simctl boot "$bt_ios_udid"
           fi
           xcrun simctl bootstatus "$bt_ios_udid" -b 2>&1 | tee "$RUNNER_TEMP/ios-smoke/boot.log"
+          touch "$RUNNER_TEMP/ios-smoke/boot-complete"
+      # Keep normal simulator ad-hoc signing enabled so Keychain entitlements
+      # are embedded; no device signing, distribution certificate or publication.
+      - run: flutter build ios --simulator --debug --no-pub --dart-define=BEAR_CI_SMOKE=true
+      - name: Inspect simulator signing and entitlements
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ios-smoke"
+          codesign -d --entitlements :- build/ios/iphonesimulator/Runner.app > "$RUNNER_TEMP/ios-smoke/entitlements.plist" 2> "$RUNNER_TEMP/ios-smoke/codesign.txt"
+          cat "$RUNNER_TEMP/ios-smoke/entitlements.plist"
       - name: Install Runner and confirm app container
         timeout-minutes: 6
         shell: bash
@@ -188,7 +190,7 @@ jobs:
           exit 1
       - name: Capture simulator diagnostics
         if: always() && env.BT_IOS_UDID != ''
-        timeout-minutes: 2
+        timeout-minutes: 4
         shell: bash
         run: |
           python3 - <<'PY'
@@ -200,13 +202,16 @@ jobs:
           # not consume the entire diagnostics step or prevent log collection.
           commands = {
               'booted-devices.txt': ['xcrun', 'simctl', 'list', 'devices', 'booted'],
-              'runner.log': ['xcrun', 'simctl', 'spawn', udid, 'log', 'show',
-                             '--style', 'compact', '--last', '3m',
-                             '--predicate', 'process == "Runner"'],
           }
-          if not (root / 'simulator.png').is_file():
-              commands['diagnostic-screenshot.txt'] = [
-                  'xcrun', 'simctl', 'io', udid, 'screenshot', str(root / 'simulator.png')]
+          if (root / 'boot-complete').is_file():
+              commands['runner.log'] = ['xcrun', 'simctl', 'spawn', udid, 'log', 'show',
+                                        '--style', 'compact', '--last', '3m',
+                                        '--predicate', 'process == "Runner"']
+              if not (root / 'simulator.png').is_file():
+                  commands['diagnostic-screenshot.txt'] = [
+                      'xcrun', 'simctl', 'io', udid, 'screenshot', str(root / 'simulator.png')]
+          else:
+              (root / 'diagnostic-note.txt').write_text('Boot not confirmed; Runner diagnostics unavailable. See boot.log.\n')
           for name, command in commands.items():
               try:
                   result = subprocess.run(command, capture_output=True, text=True,
