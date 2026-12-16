@@ -13,6 +13,15 @@ and lockfile. Every retained package entry (including version, source and
 hosted content hash), direct runtime dependency and SDK constraint must match
 the original. A second locked offline resolution is required before building.
 
+Both jobs use `bash tool/prepare_ios_release.sh` with Flutter 3.38.9.
+The Linux job can finish independently of macOS capacity. It compares
+the generated iOS plugin lists before and after isolation. The release
+must retain all runtime plugins, including native secure storage and
+preferences, with no integration_test plugin or references to it.
+The Mac repeats preparation locally. No files are handed between jobs.
+A Linux pass verifies dependency selection only. Require a successful
+release-check on the same revision for the compiled app.
+
 The existing arm64, registrant, linked-framework, binary and embedded-path
 checks remain mandatory. The isolated manifest and lockfile must stay unchanged
 during compilation, and the original checkout must remain unchanged. The

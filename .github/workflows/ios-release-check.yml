@@ -10,16 +10,35 @@ on:
       - 'pubspec.*'
       - '.github/workflows/ios-release-check.yml'
       - 'tool/verify_ios_release_dependencies.rb'
+      - 'tool/prepare_ios_release.sh'
+      - 'tool/verify_ios_release_plugins.py'
 
 permissions:
   contents: read
 
 jobs:
+  # Deliberately independent. This check can report a dependency regression
+  # even when GitHub cannot allocate a Mac. Only Xcode can pass release-check.
+  release-dependencies:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/ios-flutter-runner'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          cache: true
+      - name: Verify isolated iOS dependencies and native plugin selection
+        run: bash tool/prepare_ios_release.sh
+
   release-check:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/ios-flutter-runner'
-    # Try the standard Apple Silicon pool after repeated Intel allocation failures.
-    # This is a device release build, not a simulator test.
-    runs-on: macos-15
+    # Both macOS 15 pools repeatedly failed to acquire a hosted runner.
+    # Keep arm64 as the device target regardless of the host architecture.
+    runs-on: macos-26-intel
     timeout-minutes: 35
     steps:
       - name: Record release runner environment
@@ -38,21 +57,7 @@ jobs:
       # releases. Resolve an isolated manifest before building; do not patch
       # generated registrants or strip a linked framework after compilation.
       - name: Prepare isolated release dependency graph
-        shell: bash
-        run: |
-          set -euo pipefail
-          git worktree add --detach "$RUNNER_TEMP/bt-ios-release-source" HEAD
-          cd "$RUNNER_TEMP/bt-ios-release-source"
-          flutter pub get --enforce-lockfile
-          cp pubspec.yaml "$RUNNER_TEMP/bt-source-pubspec.yaml"
-          cp pubspec.lock "$RUNNER_TEMP/bt-source-pubspec.lock"
-          flutter pub remove integration_test --offline
-          flutter pub get --offline --enforce-lockfile
-          ruby tool/verify_ios_release_dependencies.rb \
-            "$RUNNER_TEMP/bt-source-pubspec.yaml" "$RUNNER_TEMP/bt-source-pubspec.lock" \
-            pubspec.yaml pubspec.lock
-          cp pubspec.yaml "$RUNNER_TEMP/bt-release-pubspec.yaml"
-          cp pubspec.lock "$RUNNER_TEMP/bt-release-pubspec.lock"
+        run: bash tool/prepare_ios_release.sh
       # Compile for a real iOS device architecture without signing or distribution.
       # Do not inject test entrypoints, smoke flags, API credentials or signing keys.
       - name: Build unsigned iPhoneOS release
