@@ -9,12 +9,38 @@ const origin = 'https://beartrailkg.com';
 const source = 'https://kyrgyzmap.com/wp-content/uploads/routes/wikiloc-country-cached-source-177463375-5782f785a880.gpx';
 const expectedHash = '5782f785a8807cabede4c0e3b30dd740c36a95942c47a1eed71134ebb309bf24';
 
-for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
-  const browser = await engine.launch();
+// Header-only diagnostic using the same fixed public URL; this is NOT a browser pass.
+try {
+  const probe = await fetch(source, {headers: {Origin: origin}, credentials: 'omit',
+    redirect: 'manual', signal: AbortSignal.timeout(30000)});
   try {
+    const allowOrigin = probe.headers.get('access-control-allow-origin');
+    console.log('PUBLIC_SOURCE_ORIGIN_PROBE ' + JSON.stringify({
+      status: probe.status, allowOrigin, originAllowed: allowOrigin === '*' || allowOrigin === origin,
+      redirect: probe.status >= 300 && probe.status < 400, vary: probe.headers.get('vary')
+    }));
+  } finally { await probe.body?.cancel(); }
+} catch (e) {
+  console.error('PUBLIC_SOURCE_ORIGIN_PROBE_FAILED ' + JSON.stringify({name:e.name, cause:e.cause?.code ?? null}));
+}
+
+const failures = [];
+for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
+  let browser;
+  try {
+    browser = await engine.launch();
     const context = await browser.newContext({serviceWorkers: 'block'});
     const page = await context.newPage();
     const unexpected = [], requests = [];
+    page.on('requestfailed', r => {
+      if (r.url() === source) console.error('PUBLIC_BROWSER_REQUEST_FAILED ' + name + ' ' + JSON.stringify(r.failure()));
+    });
+    page.on('console', msg => {
+      if (msg.type() === 'error') console.error('PUBLIC_BROWSER_CONSOLE ' + name + ' ' + JSON.stringify(msg.text().slice(0, 600)));
+    });
+    page.on('response', r => {
+      if (r.url() === source) console.log('PUBLIC_BROWSER_RESPONSE ' + name + ' status=' + r.status());
+    });
     await context.route('**/*', async route => {
       const request = route.request();
       if (request.url() === origin + '/' && request.isNavigationRequest() && request.method() === 'GET') {
@@ -26,11 +52,13 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
           request.resourceType() === 'fetch' && request.postDataBuffer() === null) {
         const headers = await request.allHeaders();
         requests.push({origin: headers.origin, credentialFree: !headers.cookie && !headers.authorization});
+        console.log('PUBLIC_BROWSER_REQUEST ' + name + ' ' + JSON.stringify(requests.at(-1)));
         if (headers.origin === origin && !headers.cookie && !headers.authorization) {
           return route.continue();
         }
       }
       unexpected.push(request.method() + ' ' + request.resourceType());
+      console.error('PUBLIC_BROWSER_GUARD_ABORT ' + name + ' ' + JSON.stringify({method:request.method(), type:request.resourceType(), knownSource:request.url()===source}));
       return route.abort();
     });
     await page.goto(origin + '/');
@@ -67,7 +95,11 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
     assert.equal(result.points, 20005);
     assert.equal(result.segments, 1);
     console.log('LIVE_PUBLIC_GPX_CORS_PASS ' + name + ' ' + JSON.stringify(result));
+  } catch (e) {
+    failures.push(name);
+    console.error('LIVE_PUBLIC_GPX_CORS_FAIL ' + name + ' ' + JSON.stringify({name:e.name,message:e.message.slice(0,1000)}));
   } finally {
-    await browser.close();
+    await browser?.close();
   }
 }
+assert.deepEqual(failures, [], 'Live browser CORS failures (see diagnostics above)');

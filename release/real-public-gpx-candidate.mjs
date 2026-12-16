@@ -36,14 +36,15 @@ for(const [name,engine,options] of [['desktop',chromium,{viewport:{width:1280,he
  const browser=await engine.launch();
  try{
   const page=await browser.newPage({...options,serviceWorkers:'block',acceptDownloads:true});
-  const denied=[],errors=[],publicRequests=[];let replay=false;
+  const denied=[],errors=[],publicRequests=[];let replay=false, simulateFailure=false;
   page.on('pageerror',e=>errors.push(e.message));
   page.on('websocket',()=>denied.push('websocket'));
   await page.route('**/*',async route=>{
    const r=route.request(),u=new URL(r.url());
    if(u.origin===origin&&u.search===''&&allowed.has(u.pathname)&&r.method()==='GET'&&r.postDataBuffer()===null&&!['fetch','xhr','ping'].includes(r.resourceType()))return route.continue();
-   if(replay&&u.href===source&&r.method()==='GET'&&r.postDataBuffer()===null&&r.resourceType()==='fetch'){
+   if((replay||simulateFailure)&&u.href===source&&r.method()==='GET'&&r.postDataBuffer()===null&&r.resourceType()==='fetch'){
     publicRequests.push(r.method());
+    if(simulateFailure)return route.abort('failed');
     return route.fulfill({status:200,contentType:'application/gpx+xml',headers:{'access-control-allow-origin':origin},body:data});
    }
    denied.push('unexpected '+r.method()+' '+r.resourceType());
@@ -72,13 +73,22 @@ for(const [name,engine,options] of [['desktop',chromium,{viewport:{width:1280,he
   page.once('dialog',d=>d.dismiss());await button.click();
   assert.equal(await page.locator('#gpsStatus').textContent(),'Загружено точек: 2');
   assert.deepEqual(publicRequests,[]);
+  // A real browser network failure must leave the previous track exportable.
+  simulateFailure=true;
+  page.once('dialog',d=>d.accept());await button.click();
+  await page.waitForFunction(()=>document.querySelector('#gpsStatus').textContent.includes('выберите файл вручную'));
+  await checkExport(page,[[[20.1,10.1],[20.2,10.2]]]);
+  assert.equal(await button.isEnabled(),true);
+  assert.deepEqual(publicRequests,['GET']);assert.deepEqual(denied,[]);assert.deepEqual(errors,[]);
+  console.log('REAL_PUBLIC_NETWORK_FALLBACK_PASS '+name+' previous track retained and exportable');
+  simulateFailure=false;
   replay=true;
   page.once('dialog',d=>d.accept());await button.click();
   await page.waitForFunction(n=>document.querySelector('#gpsStatus').textContent==='Загружено точек: '+n,expectedCount);
   replay=false;
   await checkExport(page,expected);
   await page.waitForTimeout(500);
-  assert.deepEqual(publicRequests,['GET']);assert.deepEqual(denied,[]);assert.deepEqual(errors,[]);
+  assert.deepEqual(publicRequests,['GET','GET']);assert.deepEqual(denied,[]);assert.deepEqual(errors,[]);
   console.log('REAL_PUBLIC_CONSENT_REPLAY_PASS '+name+' 1 segment; '+expectedCount+' matching points; private mode retained');
  }finally{await browser.close()}
 }
