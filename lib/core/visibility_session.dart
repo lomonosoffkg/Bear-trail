@@ -16,7 +16,7 @@ class _Snapshot {
 }
 
 /// Mobile counterpart of BearTrail-CI's public visibility contract.
-/// In-memory only. Not yet attached to TrailStore or the application lifecycle.
+/// In-memory only. TrailStore owns refresh and Home owns lifecycle suspension.
 /// Optional content fails closed; legal/emergency/history UI must stay separate.
 class VisibilitySession {
   VisibilitySession(this.platform, this._load, {int Function()? monotonicMs})

@@ -63,3 +63,7 @@ separate demo intent first. Platform claims are not authentication; global
 safety restrictions apply to every channel. A route-free car rental remains a
 separate operation and does not authorize access to closed routes. No new
 production endpoint, data migration or deployment is configured here.
+
+Lifecycle hardening: disposed TrailStore instances cannot restart visibility
+polling or notify listeners. A pending response is invalidated on disposal.
+The regression uses a synthetic delayed response and no real network.

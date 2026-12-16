@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -364,5 +365,42 @@ void main() {
     } finally {
       store.dispose();
     }
+  });
+
+  test('disposed store cannot restart visibility or notify listeners', () async {
+    var loads = 0;
+    final pending = Completer<Object?>();
+    final session = VisibilitySession(
+      VisibilityPlatform.android,
+      (_) {
+        loads++;
+        return pending.future;
+      },
+      monotonicMs: () => 0,
+    );
+    final store = TrailStore(
+      gateway: TestGateway(),
+      prefs: TestPreferences(),
+      visibility: session,
+    )..state = {
+        'routes': [{'id': 'route1', 'active': true}],
+      };
+    final refresh = store.resumeVisibility();
+    expect(loads, 1);
+    store.dispose();
+    pending.complete({
+      'platform': 'android',
+      'revision': 1,
+      'issuedAt': 0,
+      'expiresAt': 1000,
+      'ids': ['routes', 'route1'],
+    });
+    await refresh;
+    expect(session.visible('routes'), isFalse);
+    await store.resumeVisibility();
+    await store.refreshVisibility();
+    store.suspendVisibility();
+    expect(loads, 1);
+    expect(store.canShowRoutes, isFalse);
   });
 }

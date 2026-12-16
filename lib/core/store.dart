@@ -346,7 +346,7 @@ class TrailStore extends ChangeNotifier {
 
   Future<void> resumeVisibility() async {
     final session = visibility;
-    if (session == null || _visibilityTimer != null) return;
+    if (_disposed || session == null || _visibilityTimer != null) return;
     session.setOnline(true);
     _visibilityTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       // Remove expired projections even when no user action occurs.
@@ -358,7 +358,7 @@ class TrailStore extends ChangeNotifier {
 
   Future<void> refreshVisibility() async {
     final session = visibility;
-    if (session == null || _visibilityTimer == null ||
+    if (_disposed || session == null || _visibilityTimer == null ||
         _visibilityRequest != null) {
       return;
     }
@@ -378,7 +378,7 @@ class TrailStore extends ChangeNotifier {
     visibility?.setOnline(false);
     _publishedRouteIds = const [];
     _publishedRoutesSection = false;
-    if (notify && visibility != null) notifyListeners();
+    if (!_disposed && notify && visibility != null) notifyListeners();
   }
 
   @override
