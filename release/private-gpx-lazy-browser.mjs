@@ -171,6 +171,7 @@ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
  assert.equal(weatherCalls[0].method,'POST');
  assert.deepEqual(weatherCalls[0].body,{date:expectedDate,points:expectedPoints});
  assert.equal(weatherCalls[0].headers.referer,undefined);
+ assert.deepEqual(errors,[],'no page errors before deliberate redirect rejection');
  await page.evaluate(endpoint=>{window.BEARTRAIL_WEATHER_ENDPOINT=endpoint;},weatherRedirectUrl);
  await page.locator('#weatherLoad').click();
  await page.waitForFunction(()=>document.querySelector('#weatherStatus').textContent.startsWith('Прогноз недоступен:'));
@@ -180,6 +181,17 @@ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
  assert.equal(weatherCalls[1].headers.referer,undefined);
  assert.deepEqual(weatherCalls[1].body,weatherCalls[0].body);
  assert.deepEqual(redirectCalls,[],'redirect target must receive no browser request');
+ // WebKit reports the deliberately blocked fetch as a pageerror in addition
+ // to the handled failure status. Accept only the exact observed diagnostic,
+ // only during this redirect scenario, and never accept an extra error.
+ await page.waitForTimeout(250);
+ const rejectedUrl=new URL(weatherRedirectUrl);
+ const expectedWebKitError='/'+rejectedUrl.host+rejectedUrl.pathname+rejectedUrl.search+' due to access control checks.';
+ if(name==='webkit'&&errors.length===1&&errors[0]===expectedWebKitError){
+   console.log('EXPECTED_WEBKIT_REDIRECT_REJECTION '+viewport.width+'x'+viewport.height);
+   errors.pop();
+ }
+ assert.deepEqual(errors,[],'no unexpected page errors during deliberate redirect rejection');
  await page.locator('#mapPrivacyToggle').click();
  await page.waitForFunction(()=>document.querySelector('#mapPrivacyStatus').textContent.startsWith('Приватный'));
  privatePhase=true;dataRequests.length=0;
