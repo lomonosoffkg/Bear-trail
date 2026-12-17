@@ -1,0 +1,76 @@
+{
+  "productionCommit": "307ab801ec2e7e5ce631205d5a295226c428c124",
+  "sourceBlob": "90aafa7f2c18d390b011475ec7db43e7b623d99b",
+  "assets": [
+    {
+      "dest": "_headers",
+      "src": "release/fixtures/production-307ab80.headers",
+      "sha": "84d8299b24881ed3041bd559eba8f122e58ebbab"
+    },
+    {
+      "dest": "assets/fleet/jeep-rubicon-front-500.2cfb83d79c7a.jpg",
+      "src": "release/fixtures/production-fleet/jeep-rubicon-front-500.2cfb83d79c7a.jpg",
+      "sha": "e29f7403c9f656531f92c0eae8cd08bba154cd5f"
+    },
+    {
+      "dest": "assets/fleet/jeep-rubicon-front-960.84cc12bea052.jpg",
+      "src": "release/fixtures/production-fleet/jeep-rubicon-front-960.84cc12bea052.jpg",
+      "sha": "dd7efccde90a213249622c60377c49b11d5a8fb8"
+    },
+    {
+      "dest": "assets/fleet/placeholder.8b2ae2747114.svg",
+      "src": "release/fixtures/production-fleet/placeholder.8b2ae2747114.svg",
+      "sha": "8407c3ea84f2ed8d8664c15d2cd150d691c14863"
+    },
+    {
+      "dest": "assets/fleet/toyota-4runner-500.309f661d315d.jpg",
+      "src": "release/fixtures/production-fleet/toyota-4runner-500.309f661d315d.jpg",
+      "sha": "f449a050791eff54e5be659e90c0cade56edad95"
+    },
+    {
+      "dest": "assets/fleet/toyota-4runner-960.e06ec2d80c4b.jpg",
+      "src": "release/fixtures/production-fleet/toyota-4runner-960.e06ec2d80c4b.jpg",
+      "sha": "0c064c24241b2849b0d610e4d1383f2683ac3c66"
+    },
+    {
+      "dest": "assets/vendor/leaflet-1.9.4/LICENSE",
+      "src": "website/vendor/leaflet/LICENSE",
+      "sha": "bcb3ba1aca095155857556d96e3193a50fe1bd11"
+    },
+    {
+      "dest": "assets/vendor/leaflet-1.9.4/images/layers-2x.png",
+      "src": "website/vendor/leaflet/images/layers-2x.png",
+      "sha": "200c333dca9652ac4cba004d609e5af4eee168c1"
+    },
+    {
+      "dest": "assets/vendor/leaflet-1.9.4/images/layers.png",
+      "src": "website/vendor/leaflet/images/layers.png",
+      "sha": "1a72e5784b2b456eac5d7670738db80697af3377"
+    },
+    {
+      "dest": "assets/vendor/leaflet-1.9.4/images/marker-icon-2x.png",
+      "src": "website/vendor/leaflet/images/marker-icon-2x.png",
+      "sha": "88f9e501888c9c6cb29ad340d9a888627dd1b6d8"
+    },
+    {
+      "dest": "assets/vendor/leaflet-1.9.4/images/marker-icon.png",
+      "src": "website/vendor/leaflet/images/marker-icon.png",
+      "sha": "950edf24677ded147df13b26f91baa2b0fa70513"
+    },
+    {
+      "dest": "assets/vendor/leaflet-1.9.4/images/marker-shadow.png",
+      "src": "website/vendor/leaflet/images/marker-shadow.png",
+      "sha": "9fd2979532a19a15b824ce763c76e04a8dafadfb"
+    },
+    {
+      "dest": "assets/vendor/leaflet-1.9.4/leaflet.css",
+      "src": "website/vendor/leaflet/leaflet.css",
+      "sha": "2961b7618a57617d1015d31d2094c425c3d86ce9"
+    },
+    {
+      "dest": "assets/vendor/leaflet-1.9.4/leaflet.js",
+      "src": "website/vendor/leaflet/leaflet.js",
+      "sha": "a3bf693d0fcaff885cc5f21b3a699aaa567b3533"
+    }
+  ]
+}

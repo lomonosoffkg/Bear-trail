@@ -1,0 +1,29 @@
+name: Live public GPX CORS (no deployment)
+on:
+  pull_request:
+    paths:
+      - 'release/live-public-gpx-cors.mjs'
+      - '.github/workflows/live-public-gpx-cors.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-cors:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/leaflet-local-private-gpx')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated browser tools
+        run: |
+          npm install --no-audit --no-fund --no-save @playwright/test@1.51.1
+          npx playwright install --with-deps chromium webkit
+      - name: Check real CORS and exact public source bytes
+        run: |
+          node --check release/live-public-gpx-cors.mjs
+          node release/live-public-gpx-cors.mjs

@@ -1,12 +1,14 @@
 name: Website checks
 on:
   push:
+    branches: [main]
     paths:
       - 'website/**'
       - '.github/workflows/website-checks.yml'
   pull_request:
     paths:
       - 'website/**'
+      - '.github/workflows/website-checks.yml'
   workflow_dispatch:
 permissions:
   contents: read

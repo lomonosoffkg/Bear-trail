@@ -1,0 +1,88 @@
+name: Production lazy GPX port (no deployment)
+on:
+  pull_request:
+    paths:
+      - 'release/prepare-private-gpx-lazy-port.mjs'
+      - 'release/assemble-site-candidate.mjs'
+      - 'release/local-wrangler-static-smoke.mjs'
+      - 'release/fixtures/production-307ab80.wrangler.jsonc'
+      - 'release/assemble-site-candidate.test.mjs'
+      - 'release/production-307ab80-assets.json'
+      - 'release/fixtures/production-307ab80.headers'
+      - 'release/prepare-localized-lazy-port.mjs'
+      - 'release/localized-307ab80.json'
+      - 'release/localized-lazy-port.test.mjs'
+      - 'release/localized-lazy-browser.mjs'
+      - 'release/private-gpx-lazy-port.test.mjs'
+      - 'release/private-gpx-lazy-browser.mjs'
+      - 'release/local-browser-server.py'
+      - 'release/fixtures/production-307ab80.html'
+      - 'release/fixtures/production-fleet/**'
+      - 'release/fixtures/production-fleet-ASSET_SOURCES.md'
+      - '.github/workflows/private-gpx-lazy-port.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test release/private-gpx-lazy-port.test.mjs release/localized-lazy-port.test.mjs release/assemble-site-candidate.test.mjs
+      - name: Prepare disposable local candidate
+        run: |
+          set -euo pipefail
+          node release/assemble-site-candidate.mjs /tmp/bt-lazy
+          test "$(git hash-object release/fixtures/production-fleet-ASSET_SOURCES.md)" = "cadc263c77fcb6c8f9461ee522ba9d85ba6cf43e"
+          npm install --no-audit --no-fund @playwright/test@1.51.1 leaflet@1.9.4
+          cmp /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/leaflet.js node_modules/leaflet/dist/leaflet.js
+          cmp /tmp/bt-lazy/assets/vendor/leaflet-1.9.4/leaflet.css node_modules/leaflet/dist/leaflet.css
+      - name: Local browser privacy regression
+        env:
+          BT_TEST_BROWSER: ${{ matrix.browser }}
+        run: |
+          npx playwright install --with-deps "$BT_TEST_BROWSER"
+          python3 release/local-browser-server.py --directory /tmp/bt-lazy &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in {1..20}; do if curl -fsS http://127.0.0.1:8765/ -o /dev/null; then break; fi; sleep 1; done
+          node release/private-gpx-lazy-browser.mjs
+          node release/localized-lazy-browser.mjs
+
+  static-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Assemble pinned candidate and start local-only static runtime
+        run: |
+          set -euo pipefail
+          temp="$(mktemp -d)"
+          test "$(git hash-object release/fixtures/production-307ab80.wrangler.jsonc)" = "2aef6171d6350044e3562801aa8c484a90e150d4"
+          cp release/fixtures/production-307ab80.wrangler.jsonc "$temp/wrangler.jsonc"
+          node release/assemble-site-candidate.mjs "$temp/public"
+          npm install --no-audit --no-fund --no-save wrangler@4.173.1
+          unset CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_ACCOUNT_ID
+          ./node_modules/.bin/wrangler dev --local --config "$temp/wrangler.jsonc" --ip 127.0.0.1 --port 8766 > "$temp/runtime.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat "$temp/runtime.log"' EXIT
+          for i in {1..60}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:8766/ -o /dev/null; then break; fi
+            kill -0 "$pid"
+            sleep 1
+          done
+          node release/local-wrangler-static-smoke.mjs "$temp/public"

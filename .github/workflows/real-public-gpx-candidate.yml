@@ -1,0 +1,40 @@
+name: Real public GPX candidate (no deployment)
+on:
+  pull_request:
+    paths:
+      - 'release/real-public-gpx-candidate.mjs'
+      - '.github/workflows/real-public-gpx-candidate.yml'
+      - 'release/prepare-private-gpx-lazy-port.mjs'
+      - 'release/prepare-localized-lazy-port.mjs'
+      - 'release/assemble-site-candidate.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-gpx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Assemble exact local candidate
+        run: |
+          set -euo pipefail
+          node release/assemble-site-candidate.mjs /tmp/bt-public-gpx
+          npm install --no-audit --no-fund --no-save @playwright/test@1.51.1
+          npx playwright install --with-deps chromium webkit
+      - name: Verify real public geometry with private-mode network guard
+        run: |
+          set -euo pipefail
+          node --check release/real-public-gpx-candidate.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/bt-public-gpx &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:8765/ -o /dev/null; then break; fi
+            sleep 1
+          done
+          node release/real-public-gpx-candidate.mjs
