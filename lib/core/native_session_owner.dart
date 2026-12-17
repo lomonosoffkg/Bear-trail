@@ -113,7 +113,9 @@ class NativeSessionOwner {
           return verifyAccount(token);
         });
         _check(generation);
-        if (record == null) {
+        if (record == null || record.expiresAt <= _now()) {
+          // Recheck at the owner boundary after asynchronous storage and
+          // verification. Never return a handle that expired during restore.
           // A rejected cached identity must not silently become usable later.
           await storage.blockRestore();
           await storage.deleteRecord();

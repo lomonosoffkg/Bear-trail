@@ -279,6 +279,32 @@ void main() {
     expect(await f.fresh().restoreVerified(f.verify), isNull);
   });
 
+  test('owner rejects expiry at the end of asynchronous restore', () async {
+    final f = _Fixture();
+    await f.commit();
+    var ownerNow = f.now;
+    final owner = NativeSessionOwner(
+      storage: f.fresh(),
+      verifyAccount: (token) async {
+        final account = await f.verify(token);
+        // The owner observes the deadline before publishing the result,
+        // even if storage last checked the clock before the deadline.
+        ownerNow = f.initial.expiresAt;
+        return account;
+      },
+      rotateToken: (_, {required expiresAt}) async => throw StateError('unused'),
+      revokeToken: (_) async {},
+      nowMilliseconds: () => ownerNow,
+    );
+    expect(await owner.restore(), isNull);
+    expect(owner.current, isNull);
+    expect(f.verifies, 1);
+    expect(f.secure.values, isEmpty);
+    ownerNow = f.now;
+    expect(await f.fresh().restoreVerified(f.verify), isNull);
+    expect(f.verifies, 1);
+  });
+
   test('owner rejects expired handle and blocks rejected restoration', () async {
     final f = _Fixture();
     await f.commit();
