@@ -15,6 +15,7 @@ on:
       - 'release/localized-lazy-browser.mjs'
       - 'release/private-gpx-lazy-port.test.mjs'
       - 'release/private-gpx-lazy-browser.mjs'
+      - 'release/local-browser-server.py'
       - 'release/fixtures/production-307ab80.html'
       - 'release/fixtures/production-fleet/**'
       - 'release/fixtures/production-fleet-ASSET_SOURCES.md'
@@ -49,7 +50,7 @@ jobs:
           BT_TEST_BROWSER: ${{ matrix.browser }}
         run: |
           npx playwright install --with-deps "$BT_TEST_BROWSER"
-          python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/bt-lazy &
+          python3 release/local-browser-server.py --directory /tmp/bt-lazy &
           trap 'kill $! 2>/dev/null || true' EXIT
           for i in {1..20}; do if curl -fsS http://127.0.0.1:8765/ -o /dev/null; then break; fi; sleep 1; done
           node release/private-gpx-lazy-browser.mjs

@@ -140,17 +140,18 @@ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
  console.log('PUBLIC_GPX_BROWSER_ABORT_PASS '+name+' '+viewport.width+'x'+viewport.height+' native signal, late response, replacement KML');
  heldPublic=null;publicFixtureUrl=null;
  // Native fetch must block even a same-origin HTTP 307 and omit Referer.
- // Only the synthetic replacement track is used, with a local intercepted API.
- const weatherUrl=origin+'/__bt_weather_test',redirectTarget=origin+'/__bt_weather_redirect_target';
- const weatherCalls=[],redirectCalls=[];let weatherRedirect=false;
+ // WebKit cannot fulfill intercepted redirects. Let the loopback fixture send
+ // real HTTP responses in both browsers; observe requests without rewriting them.
+ const weatherUrl=origin+'/__bt_weather_test',weatherRedirectUrl=weatherUrl+'?redirect=1',redirectTarget=origin+'/__bt_weather_redirect_target';
+ const weatherCalls=[],redirectCalls=[];
  page.on('request',req=>{if(req.url()===redirectTarget)redirectCalls.push(req.url());});
- await page.route(weatherUrl,async route=>{
-   const req=route.request(),body=req.postDataJSON();
-   weatherCalls.push({method:req.method(),body,headers:await req.allHeaders()});
-   if(weatherRedirect)return route.fulfill({status:307,headers:{location:redirectTarget},body:''});
-   return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({source:'BT synthetic',forecasts:body.points.map(()=>({minC:1,maxC:2}))})});
- });
- await page.route(redirectTarget,route=>route.fulfill({status:200,contentType:'application/json',body:'{}'}));
+ const observeWeather=async route=>{
+   const req=route.request();
+   weatherCalls.push({url:req.url(),method:req.method(),body:req.postDataJSON(),headers:await req.allHeaders()});
+   return route.continue();
+ };
+ await page.route(weatherUrl,observeWeather);
+ await page.route(weatherRedirectUrl,observeWeather);
  await page.evaluate(endpoint=>{window.BEARTRAIL_WEATHER_ENDPOINT=endpoint;const d=document.querySelector('#weatherDate');d.value=d.min||'2027-02-20';},weatherUrl);
  // Exercise the handler guard, not merely the disabled button.
  await page.locator('#weatherLoad').dispatchEvent('click');
@@ -166,13 +167,16 @@ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
  await page.locator('#weatherLoad').click();
  await page.waitForFunction(()=>document.querySelector('#weatherStatus').textContent.includes('BT synthetic'));
  assert.equal(weatherCalls.length,1);
+ assert.equal(weatherCalls[0].url,weatherUrl);
  assert.equal(weatherCalls[0].method,'POST');
  assert.deepEqual(weatherCalls[0].body,{date:expectedDate,points:expectedPoints});
  assert.equal(weatherCalls[0].headers.referer,undefined);
- weatherRedirect=true;
+ await page.evaluate(endpoint=>{window.BEARTRAIL_WEATHER_ENDPOINT=endpoint;},weatherRedirectUrl);
  await page.locator('#weatherLoad').click();
  await page.waitForFunction(()=>document.querySelector('#weatherStatus').textContent.startsWith('Прогноз недоступен:'));
  assert.equal(weatherCalls.length,2);
+ assert.equal(weatherCalls[1].url,weatherRedirectUrl);
+ assert.equal(weatherCalls[1].method,'POST');
  assert.equal(weatherCalls[1].headers.referer,undefined);
  assert.deepEqual(weatherCalls[1].body,weatherCalls[0].body);
  assert.deepEqual(redirectCalls,[],'redirect target must receive no browser request');
