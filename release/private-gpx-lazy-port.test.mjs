@@ -42,3 +42,24 @@ test('generated GPX point parser rejects non-decimal coordinates without rejecti
  assert.deepEqual(Array.from(parse(point(' +10.25 ','-.5'))),[10.25,-0.5,null]);
  assert.deepEqual(Array.from(parse(point('0','180'))),[0,180,null]);
 });
+
+test('generated public GPX reader cancels rejected/stale bodies and releases its lock',async()=>{
+ const out=prepare(input);
+ const start=out.indexOf('if(ticket!==revision||!response.ok)');
+ const end=out.indexOf('await loadTrack(new Blob(chunks)',start);
+ assert.ok(start>=0&&end>start,'generated download boundary present');
+ const run=new Script('(async(response,state,counts)=>{const ticket=1;'+out.slice(start,end).replaceAll('revision','state.revision')+'counts.accepted=true})').runInNewContext();
+ async function scenario(kind){
+  const counts={cancel:0,release:0,read:0,bodyCancel:0,accepted:false},state={revision:1};
+  const reader={read:async()=>{counts.read++;if(kind==='stale')state.revision=2;if(kind==='read-error')throw Error('read failed');return counts.read===1?{done:false,value:{byteLength:kind==='oversize'?20000001:3}}:{done:true}},cancel:async()=>{counts.cancel++},releaseLock:()=>{counts.release++}};
+  const response={ok:kind!=='http',status:503,body:kind==='empty'?null:{cancel:async()=>{counts.bodyCancel++},getReader:()=>reader}};
+  let error;try{await run(response,state,counts)}catch(e){error=e.message}
+  return {...counts,error};
+ }
+ assert.deepEqual(await scenario('http'),{cancel:0,release:0,read:0,bodyCancel:1,accepted:false,error:'HTTP 503'});
+ assert.deepEqual(await scenario('stale'),{cancel:1,release:1,read:1,bodyCancel:0,accepted:false,error:undefined});
+ assert.deepEqual(await scenario('ok'),{cancel:0,release:1,read:2,bodyCancel:0,accepted:true,error:undefined});
+ assert.deepEqual(await scenario('oversize'),{cancel:1,release:1,read:1,bodyCancel:0,accepted:false,error:'Файл больше 20 МБ'});
+ assert.deepEqual(await scenario('read-error'),{cancel:1,release:1,read:1,bodyCancel:0,accepted:false,error:'read failed'});
+ assert.deepEqual(await scenario('empty'),{cancel:0,release:0,read:0,bodyCancel:0,accepted:false,error:'Пустой ответ GPX'});
+});
