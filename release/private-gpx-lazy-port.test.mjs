@@ -63,3 +63,36 @@ test('generated public GPX reader cancels rejected/stale bodies and releases its
  assert.deepEqual(await scenario('read-error'),{cancel:1,release:1,read:1,bodyCancel:0,accepted:false,error:'read failed'});
  assert.deepEqual(await scenario('empty'),{cancel:0,release:0,read:0,bodyCancel:0,accepted:false,error:'Пустой ответ GPX'});
 });
+
+test('generated public GPX download aborts immediately on local import or replacement and clears its deadline',async()=>{
+ const out=prepare(input);
+ const begin=out.indexOf('let map,layer,segments=[],revision=0,privateMode=true;');
+ const end=out.indexOf('const privateBeforeMap=',begin);
+ const handlers=out.indexOf("input.addEventListener('change',",end);
+ const handlerEnd=out.indexOf("button.addEventListener('click',",handlers);
+ assert.ok(begin>=0&&end>begin&&handlers>end&&handlerEnd>handlers);
+ const setup=new Script('(function(env){const {input,status,document,window,URL,AbortController,AbortSignal,setTimeout,clearTimeout,fetch,enablePrivate}=env;'+out.slice(begin,end)+';const loadTrack=(file,local)=>{++revision;env.imports.push([file,local])};'+out.slice(handlers,handlerEnd)+';})').runInNewContext();
+ const calls=[],buttons=[],imports=[],timers=new Map();
+ let nextTimer=0,consent=true;
+ class Controller{constructor(){this.signal={aborted:false}}abort(){if(this.signal.aborted)return;this.signal.aborted=true;this.signal.reject?.(Error('aborted'))}}
+ const input={files:[],addEventListener:(_,fn)=>{input.change=fn}};
+ const links=['a','b'].map(name=>({href:'https://kyrgyzmap.com/'+name+'.gpx',after:b=>buttons.push(b)}));
+ const status={textContent:'',append(){}};
+ setup({input,status,document:{querySelectorAll:()=>links,createElement:()=>({addEventListener(_,fn){this.click=fn}}),getElementById:()=>({scrollIntoView(){}})},window:{confirm:()=>consent},URL,AbortController:Controller,AbortSignal:{timeout:()=>({aborted:false})},setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer},clearTimeout:id=>timers.delete(id),fetch:(_,options)=>{calls.push(options.signal);return new Promise((_,reject)=>{options.signal.reject=reject})},enablePrivate(){},imports});
+ const first=buttons[0].click();
+ assert.equal(calls.length,1);
+ consent=false;await buttons[1].click();assert.equal(calls[0].aborted,false);assert.equal(calls.length,1);
+ consent=true;input.change();assert.equal(calls[0].aborted,false);
+ input.files=[{name:'synthetic.gpx'}];input.change();
+ assert.equal(calls[0].aborted,true,'local import must abort pending public request immediately');
+ await first;assert.equal(imports.length,1);assert.equal(timers.size,0);assert.equal(buttons[0].disabled,false);
+ const second=buttons[0].click(),third=buttons[1].click();
+ assert.equal(calls[1].aborted,true,'replacement must abort previous public request');
+ await second;assert.equal(calls[2].aborted,false);assert.equal(timers.size,1);
+ input.change();assert.equal(calls[2].aborted,true,'old finally must not clear current request');
+ await third;assert.equal(timers.size,0);
+ const fourth=buttons[0].click();assert.equal(timers.size,1);
+ [...timers.values()][0]();await fourth;
+ assert.equal(calls[3].aborted,true);assert.equal(timers.size,0);assert.equal(buttons[0].disabled,false);
+ assert.ok(status.textContent.includes('Автозагрузка недоступна'));
+});
