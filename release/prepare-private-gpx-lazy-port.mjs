@@ -14,6 +14,7 @@ export function port(html){
  r("poiOutput.replaceChildren();const cards=","poiOutput.replaceChildren();if(privateMode){poiOutput.textContent='Приватный режим: внешние сервисы отключены.';return}const cards=");
  r("card.dataset.weatherLon=lon.toFixed(5);for(const [label,url]","card.dataset.weatherLon=lon.toFixed(5);if(!privateMode)for(const [label,url]");
  r("weatherStatus.textContent='Ключевые точки GPX готовы.","if(privateMode){weatherStatus.textContent='Приватный режим: координаты остаются на устройстве.';return}weatherStatus.textContent='Ключевые точки GPX готовы.");
+ r("fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date,points:", "fetch(url,{method:'POST',mode:'same-origin',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify({date,points:");
  r("weatherButton.addEventListener('click',async()=>{showPoints();","weatherButton.addEventListener('click',async()=>{if(privateMode)return;showPoints();");
  r("if(track===revision)weatherStatus.textContent='Прогноз недоступен:","if(ticket===weatherRequest&&track===revision&&!privateMode)weatherStatus.textContent='Прогноз недоступен:");
  r("finally{weatherButton.disabled=false}});function initMap()","finally{if(ticket===weatherRequest)weatherButton.disabled=privateMode}});poiButton.disabled=true;weatherButton.disabled=true;function initMap()");

@@ -96,3 +96,32 @@ test('generated public GPX download aborts immediately on local import or replac
  assert.equal(calls[3].aborted,true);assert.equal(timers.size,0);assert.equal(buttons[0].disabled,false);
  assert.ok(status.textContent.includes('Автозагрузка недоступна'));
 });
+
+async function weatherBoundary(out, scenario, Url=URL) {
+ const begin=out.indexOf("const weatherButton=document.getElementById('weatherLoad')");
+ const end=out.indexOf("function initMap()",begin);
+ if(begin<0||end<=begin)throw Error('weather handler missing');
+ const state={requests:0,redirected:0,rendered:0,options:null};
+ const button={disabled:false,addEventListener(_,fn){this.click=fn}};
+ const date={value:'2027-02-20',min:'2027-02-19'};
+ const weatherStatus={textContent:''},card={dataset:{weatherLat:'1.0',weatherLon:'2.0'},append(){state.rendered++}};
+ const env={document:{getElementById:id=>id==='weatherLoad'?button:date,createElement:()=>({})},window:{BEARTRAIL_WEATHER_ENDPOINT:scenario==='foreign'?'https://other.invalid/weather':'/weather'},location:{href:'https://beartrailkg.com/',origin:'https://beartrailkg.com'},URL:Url,AbortSignal:{timeout:()=>({})},fetch:async(_,options)=>{state.requests++;state.options=options;if(scenario==='redirect'){if(options.redirect==='error')throw Error('redirect blocked');state.redirected++;}return {ok:true,json:async()=>({forecasts:[{}]})}},privateMode:scenario==='private',revision:1,showPoints(){},results:{querySelectorAll:()=>[card]},weatherStatus,poiButton:{}};
+ new Function('env','const {document,window,location,URL,AbortSignal,fetch,privateMode,revision,showPoints,results,weatherStatus,poiButton}=env;'+out.slice(begin,end))(env);
+ await button.click();
+ return state;
+}
+
+test('weather coordinate POST rejects redirects and foreign endpoints and stays off in private mode',async()=>{
+ const out=prepare(input);
+ const redirect=await weatherBoundary(out,'redirect');
+ assert.equal(redirect.requests,1);
+ assert.equal(redirect.redirected,0);
+ assert.equal(redirect.rendered,0);
+ const normal=await weatherBoundary(out,'normal');
+ assert.equal(normal.rendered,1);
+ assert.equal(normal.options.mode,'same-origin');
+ assert.equal(normal.options.redirect,'error');
+ assert.equal(normal.options.referrerPolicy,'no-referrer');
+ assert.equal((await weatherBoundary(out,'private')).requests,0);
+ assert.equal((await weatherBoundary(out,'foreign')).requests,0);
+});
