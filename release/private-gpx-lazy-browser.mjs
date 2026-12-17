@@ -139,5 +139,50 @@ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
  assert.deepEqual(outside,[publicUrl]);assert.deepEqual(dataRequests,[]);assert.deepEqual(errors,[]);
  console.log('PUBLIC_GPX_BROWSER_ABORT_PASS '+name+' '+viewport.width+'x'+viewport.height+' native signal, late response, replacement KML');
  heldPublic=null;publicFixtureUrl=null;
+ // Native fetch must block even a same-origin HTTP 307 and omit Referer.
+ // Only the synthetic replacement track is used, with a local intercepted API.
+ const weatherUrl=origin+'/__bt_weather_test',redirectTarget=origin+'/__bt_weather_redirect_target';
+ const weatherCalls=[],redirectCalls=[];let weatherRedirect=false;
+ page.on('request',req=>{if(req.url()===redirectTarget)redirectCalls.push(req.url());});
+ await page.route(weatherUrl,async route=>{
+   const req=route.request(),body=req.postDataJSON();
+   weatherCalls.push({method:req.method(),body,headers:await req.allHeaders()});
+   if(weatherRedirect)return route.fulfill({status:307,headers:{location:redirectTarget},body:''});
+   return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({source:'BT synthetic',forecasts:body.points.map(()=>({minC:1,maxC:2}))})});
+ });
+ await page.route(redirectTarget,route=>route.fulfill({status:200,contentType:'application/json',body:'{}'}));
+ await page.evaluate(endpoint=>{window.BEARTRAIL_WEATHER_ENDPOINT=endpoint;const d=document.querySelector('#weatherDate');d.value=d.min||'2027-02-20';},weatherUrl);
+ // Exercise the handler guard, not merely the disabled button.
+ await page.locator('#weatherLoad').dispatchEvent('click');
+ await page.waitForTimeout(250);
+ assert.equal(weatherCalls.length,0);
+ assert.deepEqual(dataRequests,[]);
+ privatePhase=false;
+ page.once('dialog',d=>d.accept());await page.locator('#mapPrivacyToggle').click();
+ await page.waitForFunction(()=>document.querySelector('#mapPrivacyStatus').textContent.startsWith('Онлайн'));
+ const expectedPoints=await page.locator('#weatherResults [data-weather-lat]').evaluateAll(cards=>cards.map(c=>({latitude:Number(c.dataset.weatherLat),longitude:Number(c.dataset.weatherLon)})));
+ assert.ok(expectedPoints.length>0);
+ const expectedDate=await page.locator('#weatherDate').inputValue();
+ await page.locator('#weatherLoad').click();
+ await page.waitForFunction(()=>document.querySelector('#weatherStatus').textContent.includes('BT synthetic'));
+ assert.equal(weatherCalls.length,1);
+ assert.equal(weatherCalls[0].method,'POST');
+ assert.deepEqual(weatherCalls[0].body,{date:expectedDate,points:expectedPoints});
+ assert.equal(weatherCalls[0].headers.referer,undefined);
+ weatherRedirect=true;
+ await page.locator('#weatherLoad').click();
+ await page.waitForFunction(()=>document.querySelector('#weatherStatus').textContent.startsWith('Прогноз недоступен:'));
+ assert.equal(weatherCalls.length,2);
+ assert.equal(weatherCalls[1].headers.referer,undefined);
+ assert.deepEqual(weatherCalls[1].body,weatherCalls[0].body);
+ assert.deepEqual(redirectCalls,[],'redirect target must receive no browser request');
+ await page.locator('#mapPrivacyToggle').click();
+ await page.waitForFunction(()=>document.querySelector('#mapPrivacyStatus').textContent.startsWith('Приватный'));
+ privatePhase=true;dataRequests.length=0;
+ await page.locator('#weatherLoad').dispatchEvent('click');
+ await page.waitForTimeout(250);
+ assert.equal(weatherCalls.length,2);
+ assert.deepEqual(redirectCalls,[]);assert.deepEqual(dataRequests,[]);assert.deepEqual(errors,[]);
+ console.log('WEATHER_BROWSER_BOUNDARY_PASS '+name+' '+viewport.width+'x'+viewport.height+' synthetic POST, no Referer, 307 blocked, private guard');
  await page.close();
 }}finally{await browser.close()}
