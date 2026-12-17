@@ -30,3 +30,15 @@ test('release safety port rejects stale anchors and unexpected metadata',()=>{
   source.replace('</body>','<p>Tosor</p></body>')])
   assert.throws(()=>applySafetyAndMetadata(changed),/Expected one release anchor|Unexpected/);
 });
+
+test('generated GPX point parser rejects non-decimal coordinates without rejecting decimal syntax',()=>{
+ const out=prepare(input);
+ const match=out.match(/map\(p=>(\{const a=p\.getAttribute\('lat'\),b=p\.getAttribute\('lon'\);[\s\S]*?return \[lat,lon,[^\]]+\]\})\)/);
+ assert.ok(match,'generated parser present');
+ const parse=new Script('p=>'+match[1]).runInNewContext();
+ const point=(lat,lon)=>({getAttribute:k=>k==='lat'?lat:lon,children:[]});
+ for(const [lat,lon] of [['0x10','20'],['10','2e1'],['0b10','20'],['90.1','10'],['','10']])
+  assert.throws(()=>parse(point(lat,lon)),/координат/);
+ assert.deepEqual(Array.from(parse(point(' +10.25 ','-.5'))),[10.25,-0.5,null]);
+ assert.deepEqual(Array.from(parse(point('0','180'))),[0,180,null]);
+});

@@ -98,7 +98,7 @@ for(const [name,engine,options] of [['desktop',chromium,{viewport:{width:1280,he
   console.log('REAL_PUBLIC_NETWORK_FALLBACK_PASS '+name+' previous track retained and exportable');
   simulateFailure=false;
   // HTTP 200 alone is not a valid GPX: reject HTML and invalid coordinates atomically.
-  for(const [kind,payload] of [['html','<html><body>upstream error</body></html>'],['coordinate','<gpx><trk><trkseg><trkpt lat="10.1" lon="20.1"/><trkpt lat="99" lon="20.2"/></trkseg></trk></gpx>']]){
+  for(const [kind,payload] of [['html','<html><body>upstream error</body></html>'],['coordinate','<gpx><trk><trkseg><trkpt lat="10.1" lon="20.1"/><trkpt lat="99" lon="20.2"/></trkseg></trk></gpx>'],['hex-coordinate','<gpx><trk><trkseg><trkpt lat="10.1" lon="20.1"/><trkpt lat="0x10" lon="20.2"/></trkseg></trk></gpx>'],['exponent-coordinate','<gpx><trk><trkseg><trkpt lat="10.1" lon="20.1"/><trkpt lat="10.2" lon="2e1"/></trkseg></trk></gpx>']]){
    invalidResponse=payload;
    page.once('dialog',d=>d.accept());await button.click();
    await page.waitForFunction(()=>document.querySelector('#gpsStatus #publicGpxManualDownload'));
@@ -109,7 +109,7 @@ for(const [name,engine,options] of [['desktop',chromium,{viewport:{width:1280,he
    console.log('INVALID_PUBLIC_GPX_RETAINED_PASS '+name+' '+kind);
   }
   invalidResponse=null;
-  assert.deepEqual(publicRequests,['GET','GET','GET']);
+  assert.deepEqual(publicRequests,['GET','GET','GET','GET','GET']);
   replay=true;
   page.once('dialog',d=>d.accept());await button.click();
   await page.waitForFunction(n=>document.querySelector('#gpsStatus').textContent==='Загружено точек: '+n,expectedCount);
@@ -117,7 +117,7 @@ for(const [name,engine,options] of [['desktop',chromium,{viewport:{width:1280,he
   assert.equal(await page.locator('#publicGpxManualDownload').count(),0,'Stale manual link after successful retry');
   await checkExport(page,expected);
   await page.waitForTimeout(500);
-  assert.deepEqual(publicRequests,['GET','GET','GET','GET']);assert.deepEqual(denied,[]);assert.deepEqual(errors,[]);
+  assert.deepEqual(publicRequests,['GET','GET','GET','GET','GET','GET']);assert.deepEqual(denied,[]);assert.deepEqual(errors,[]);
   console.log('REAL_PUBLIC_CONSENT_REPLAY_PASS '+name+' 1 segment; '+expectedCount+' matching points; private mode retained');
  }finally{await browser.close()}
 }
