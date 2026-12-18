@@ -102,6 +102,58 @@ class NativeSessionOwner {
     });
   }
 
+  /// Accept the exact result of the trusted server proof issuer (token and
+  /// absolute epoch milliseconds). Identity is derived independently from
+  /// the server verifier, never from email or a caller-supplied account ID.
+  /// This is a composition boundary, not a provider or HTTP endpoint.
+  Future<NativeSessionRecord> acceptIssued(Object? issued) async {
+    final generation = _generation;
+    if (issued is! Map<String, dynamic> ||
+        issued.length != 2 ||
+        issued['token'] is! String ||
+        issued['expiresAt'] is! int) {
+      throw StateError('invalid_issued_session');
+    }
+    final token = issued['token'] as String;
+    final expiresAt = issued['expiresAt'] as int;
+    if (token.length != 64 || RegExp(r'[^a-f0-9]').hasMatch(token) ||
+        expiresAt <= 0) {
+      throw StateError('invalid_issued_session');
+    }
+    return _serialize(() async {
+      _check(generation);
+      _requireEmpty();
+      _revocationToken = token;
+      try {
+        await storage.blockRestore();
+        _check(generation);
+        if (expiresAt <= _now()) {
+          throw StateError('native_session_expired');
+        }
+        final accountId = await verifyAccount(token);
+        _check(generation);
+        if (accountId == null || expiresAt <= _now()) {
+          throw StateError('native_session_verification_failed');
+        }
+        final record = NativeSessionRecord(
+          token: token,
+          accountId: accountId,
+          expiresAt: expiresAt,
+        );
+        await storage.saveRecord(record);
+        _check(generation);
+        await storage.activateRestore();
+        _check(generation);
+        if (expiresAt <= _now()) {
+          throw StateError('native_session_expired');
+        }
+        return _record = record;
+      } catch (_) {
+        throw await _cleanup();
+      }
+    });
+  }
+
   Future<NativeSessionRecord?> restore() {
     final generation = _generation;
     return _serialize(() async {

@@ -168,6 +168,73 @@ class _Fixture implements Gateway {
 }
 
 void main() {
+  test('issued proof result binds independently verified account', () async {
+    final f = _Fixture();
+    final store = f.fresh();
+    addTearDown(store.dispose);
+    expect(await store.initialize(), isTrue);
+    var exchanges = 0;
+    Future<Object?> issue() async {
+      exchanges++;
+      return {'token': f.record.token, 'expiresAt': f.record.expiresAt};
+    }
+    expect(await store.authenticateIssued(issue), isTrue);
+    expect(store.user?['id'], f.record.accountId);
+    expect(store.bookingHistorySession, isNotNull);
+    expect(f.verified, [f.record.token]);
+    expect(await store.authenticateIssued(issue), isFalse);
+    expect(exchanges, 1);
+    expect(await store.logout(), isTrue);
+    expect(f.revoked, [f.record.token]);
+    expect(f.secure.values, isEmpty);
+  });
+
+  test('issued proof cannot supply account identity', () async {
+    final f = _Fixture();
+    final store = f.fresh();
+    addTearDown(store.dispose);
+    expect(await store.initialize(), isTrue);
+    expect(await store.authenticateIssued(() async => {
+      'token': f.record.token,
+      'expiresAt': f.record.expiresAt,
+      'accountId': 'other',
+    }), isFalse);
+    expect(store.user, isNull);
+    expect(f.verified, isEmpty);
+    expect(f.secure.values, isEmpty);
+  });
+
+  test('expired issued proof never reaches identity verification', () async {
+    final f = _Fixture();
+    final store = f.fresh();
+    addTearDown(store.dispose);
+    expect(await store.initialize(), isTrue);
+    expect(await store.authenticateIssued(() async => {
+      'token': f.record.token,
+      'expiresAt': f.now,
+    }), isFalse);
+    expect(store.user, isNull);
+    expect(f.verified, isEmpty);
+    expect(f.revoked, [f.record.token]);
+    expect(f.secure.values, isEmpty);
+  });
+
+  test('issued proof with a mismatched snapshot is revoked', () async {
+    final f = _Fixture()..snapshotId = 'different';
+    final store = f.fresh();
+    addTearDown(store.dispose);
+    expect(await store.initialize(), isTrue);
+    expect(await store.authenticateIssued(() async => {
+      'token': f.record.token,
+      'expiresAt': f.record.expiresAt,
+    }), isFalse);
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    expect(f.owner.current, isNull);
+    expect(f.revoked, [f.record.token]);
+    expect(f.secure.values, isEmpty);
+  });
+
   test('fresh store re-verifies the v2 record without touching v1', () async {
     final f = _Fixture();
     final first = await f.login();

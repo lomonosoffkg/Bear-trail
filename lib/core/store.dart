@@ -744,6 +744,21 @@ class TrailStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Explicit composition entry for a trusted, one-time provider exchange.
+  /// No default provider or public endpoint is selected. The callback must
+  /// perform the verified server exchange, not accept arbitrary UI input.
+  Future<bool> authenticateIssued(
+    Future<Object?> Function() issue,
+  ) => _run(() async {
+    final owner = _owner;
+    if (owner == null) throw const TrailError('forbidden');
+    if (!_sessionValid) await _endNative(owner);
+    if (_nativeHandle != null) throw const TrailError('forbidden');
+    final issued = await issue();
+    final handle = await owner.acceptIssued(issued);
+    await _nativeSnapshot(owner, handle);
+  });
+
   Future<bool> authenticate(
     String email,
     String password, {
