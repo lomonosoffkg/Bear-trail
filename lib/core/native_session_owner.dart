@@ -139,7 +139,15 @@ class NativeSessionOwner {
         }
       }
 
-      _requireEmpty();
+      if (_record != null || _revocationToken != null) {
+        // A fresh proof creates an independent server session. Reject and
+        // revoke a competing issuance without disturbing the owned session.
+        // Never revoke the exact token already owned by this owner.
+        if (_revocationToken != token) {
+          await _attempt(() => revokeToken(token));
+        }
+        throw StateError('native_session_already_owned');
+      }
       _revocationToken = token;
       try {
         await storage.blockRestore();

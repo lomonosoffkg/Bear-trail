@@ -240,6 +240,41 @@ void main() {
     expect(f.owner.current, isNull);
   });
 
+  test('competing issued proof leaves the owned session intact', () async {
+    final f = _Fixture()..verificationReply = Completer<String?>();
+    final store = f.fresh();
+    addTearDown(store.dispose);
+    final first = f.owner.acceptIssued({
+      'token': f.record.token,
+      'expiresAt': f.record.expiresAt,
+    });
+    await f.verificationStarted.future;
+    final other = List.filled(64, 'b').join();
+    final competing = expectLater(
+      f.owner.acceptIssued({'token': other, 'expiresAt': f.record.expiresAt}),
+      throwsStateError,
+    );
+    final duplicate = expectLater(
+      f.owner.acceptIssued({
+        'token': f.record.token,
+        'expiresAt': f.record.expiresAt,
+      }),
+      throwsStateError,
+    );
+    f.verificationReply!.complete(f.record.accountId);
+    final handle = await first;
+    await competing;
+    await duplicate;
+    expect(f.owner.current, same(handle));
+    expect(f.verified, [f.record.token]);
+    expect(f.revoked, [other]);
+    expect(f.secure.writes, 1);
+    expect(f.secure.values, hasLength(1));
+    await f.owner.logout();
+    expect(f.revoked, [other, f.record.token]);
+    expect(f.secure.values, isEmpty);
+  });
+
   test('issued proof cannot supply account identity', () async {
     final f = _Fixture();
     final store = f.fresh();
