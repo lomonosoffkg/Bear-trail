@@ -12,6 +12,7 @@ on:
       - 'tool/verify_ios_release_dependencies.rb'
       - 'tool/prepare_ios_release.sh'
       - 'tool/verify_ios_release_plugins.py'
+      - 'tool/verify_ios_app_icons.py'
 
 permissions:
   contents: read
@@ -31,6 +32,8 @@ jobs:
         with:
           flutter-version: '3.38.9'
           cache: true
+      - name: Verify source launcher assets
+        run: python3 tool/verify_ios_app_icons.py
       - name: Verify isolated iOS dependencies and native plugin selection
         run: bash tool/prepare_ios_release.sh
 
@@ -73,6 +76,7 @@ jobs:
           cd "$RUNNER_TEMP/bt-ios-release-source"
           app=build/ios/iphoneos/Runner.app
           test -d "$app"
+          python3 tool/verify_ios_app_icons.py --app "$app"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           test -n "$executable"
           binary="$app/$executable"

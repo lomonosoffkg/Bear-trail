@@ -76,6 +76,8 @@ jobs:
       # Keep normal simulator ad-hoc signing enabled so Keychain entitlements
       # are embedded; no device signing, distribution certificate or publication.
       - run: flutter build ios --simulator --debug --no-pub --dart-define=BEAR_CI_SMOKE=true
+      - name: Verify compiled launcher assets
+        run: python3 tool/verify_ios_app_icons.py --app build/ios/iphonesimulator/Runner.app
       - name: Inspect simulator signing and entitlements
         shell: bash
         run: |
@@ -98,6 +100,13 @@ jobs:
           test -d "$bt_ios_installed"
           echo "Installation confirmed" | tee -a "$RUNNER_TEMP/ios-smoke/install.txt"
           printf 'BT_IOS_BUNDLE=%s\nBT_IOS_EXECUTABLE=%s\n' "$bt_ios_bundle" "$bt_ios_executable" >> "$GITHUB_ENV"
+      - name: Capture launcher screen after install
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          sleep 3
+          xcrun simctl io "$BT_IOS_UDID" screenshot "$RUNNER_TEMP/ios-smoke/launcher.png"
+          test -s "$RUNNER_TEMP/ios-smoke/launcher.png"
       - name: Launch Runner
         timeout-minutes: 5
         shell: bash
