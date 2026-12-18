@@ -37,6 +37,9 @@ void main() {
     required String body,
     required Matcher outcome,
     bool trusted = true,
+    String? identityPlatform,
+    int? identityExpiry,
+    String cachePolicy = 'no-store, private',
   }) async {
     final context = SecurityContext()
       ..useCertificateChain(certificate)
@@ -58,6 +61,7 @@ void main() {
         });
         request.response.statusCode = status;
         request.response.headers.contentType = ContentType.json;
+        request.response.headers.set(HttpHeaders.cacheControlHeader, cachePolicy);
         if (status == 307) {
           request.response.headers.set(
             HttpHeaders.locationHeader, '/unexpected',
@@ -71,9 +75,15 @@ void main() {
         createClient: () => _SocketClientFactory().createHttpClient(trust)
           ..findProxy = (_) => 'DIRECT',
       );
-      final future = rotate
-          ? transport.rotate(token, expiresAt: expiry)
-          : transport.logout(token);
+      final Future<dynamic> future = identityPlatform != null
+          ? transport.identity(
+              token,
+              platform: identityPlatform,
+              expiresAt: identityExpiry,
+            )
+          : rotate
+              ? transport.rotate(token, expiresAt: expiry)
+              : transport.logout(token);
       await expectLater(future, outcome);
       if (!trusted) {
         expect(requests, isEmpty);
@@ -81,7 +91,7 @@ void main() {
         expect(requests, [
           {
             'method': 'POST',
-            'path': '/api/client/session/${rotate ? 'rotate' : 'logout'}',
+            'path': '/api/client/session/${identityPlatform != null ? 'identity' : rotate ? 'rotate' : 'logout'}',
             'auth': 'Bearer $token',
             'cookie': null,
             'body': '',
@@ -140,6 +150,94 @@ void main() {
     );
   });
 
+  const identityDeadline = 4102444800000;
+  String identityResponse({
+    String accountId = 'fixture_account-1',
+    String platform = 'ios',
+    int deadline = identityDeadline,
+  }) => jsonEncode({
+    'accountId': accountId,
+    'platform': platform,
+    'expiresAt': deadline,
+  });
+
+  test('native TLS identity confirms account, platform and deadline', () async {
+    await verify(
+      rotate: false, identityPlatform: 'ios', identityExpiry: identityDeadline,
+      status: 200, body: identityResponse(),
+      outcome: completion(
+        isA<NativeSessionIdentity>()
+            .having((value) => value.accountId, 'account', 'fixture_account-1')
+            .having((value) => value.platform, 'platform', 'ios')
+            .having((value) => value.expiresAt, 'expiry', identityDeadline),
+      ),
+    );
+  });
+
+  test('native TLS identity supports Android without a cached deadline', () async {
+    await verify(
+      rotate: false, identityPlatform: 'android', status: 200,
+      body: identityResponse(platform: 'android'),
+      outcome: completion(isA<NativeSessionIdentity>()
+          .having((value) => value.platform, 'platform', 'android')),
+    );
+  });
+
+  test('native TLS identity denies revoked bearer', () async {
+    await verify(
+      rotate: false, identityPlatform: 'ios', status: 401,
+      body: '{"error":"unauthenticated"}', outcome: completion(isNull),
+    );
+  });
+
+  final invalidIdentities = [
+    identityResponse(platform: 'android'),
+    identityResponse(deadline: identityDeadline + 1),
+    identityResponse(deadline: 1),
+    identityResponse(accountId: 'invalid account'),
+    identityResponse(accountId: 'account\n'),
+    '{"accountId":"fixture","platform":"ios","expiresAt":"4102444800000"}',
+    '{"accountId":"fixture","platform":"ios","expiresAt":4102444800000,"token":"extra"}',
+    List.filled(4097, 'x').join(),
+  ];
+  for (var i = 0; i < invalidIdentities.length; i++) {
+    final body = invalidIdentities[i];
+    test('native TLS identity rejects invalid response $i', () async {
+      await verify(
+        rotate: false, identityPlatform: 'ios', identityExpiry: identityDeadline,
+        status: 200, body: body, outcome: failure,
+      );
+    });
+  }
+
+  test('native TLS identity rejects malformed denial', () async {
+    await verify(
+      rotate: false, identityPlatform: 'ios', status: 401,
+      body: '{}', outcome: failure,
+    );
+  });
+
+  test('native TLS identity rejects cacheable response', () async {
+    await verify(
+      rotate: false, identityPlatform: 'ios', status: 200,
+      body: identityResponse(), cachePolicy: 'public', outcome: failure,
+    );
+  });
+
+  test('native TLS identity does not follow redirect', () async {
+    await verify(
+      rotate: false, identityPlatform: 'ios', status: 307,
+      body: '{}', outcome: failure,
+    );
+  });
+
+  test('native TLS identity rejects untrusted certificate', () async {
+    await verify(
+      rotate: false, identityPlatform: 'ios', status: 200,
+      body: identityResponse(), outcome: failure, trusted: false,
+    );
+  });
+
   test('invalid origin and token are rejected before network use', () async {
     expect(() => NativeSessionHttp(Uri.parse('http://example.invalid')),
         throwsArgumentError);
@@ -150,6 +248,10 @@ void main() {
       createClient: () => throw StateError('must not construct client'),
     );
     await expectLater(transport.rotate('bad-token', expiresAt: expiry),
+        throwsArgumentError);
+    await expectLater(transport.identity('bad-token', platform: 'ios'),
+        throwsArgumentError);
+    await expectLater(transport.identity(token, platform: 'web'),
         throwsArgumentError);
   });
 }
