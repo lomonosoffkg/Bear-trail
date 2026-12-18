@@ -113,7 +113,7 @@ jobs:
           bt_package=kg.beartrail.bear_trail
           adb -s "$bt_device" install -r -t build/app/outputs/flutter-apk/app-debug.apk
           bt_previous_pid=""
-          for bt_phase in login restore guest interrupt-save recover-blocked interrupt-rotate recover-rotation; do
+          for bt_phase in login restore guest interrupt-save recover-blocked interrupt-rotate recover-rotation interrupt-booking recover-booking booking-cleared; do
             adb -s "$bt_device" shell am force-stop "$bt_package"
             for bt_wait in $(seq 1 20); do
               bt_old="$(adb -s "$bt_device" shell pidof "$bt_package" | tr -d '\r' || true)"
@@ -150,10 +150,10 @@ jobs:
             bt_previous_pid="$bt_pid"
           done
           adb -s "$bt_device" shell am force-stop "$bt_package"
-          test "$(wc -l < "$bt_evidence/cold-session.txt")" -eq 7
-          test "$(sed 's/.*pid=//' "$bt_evidence/cold-session.txt" | sort -u | wc -l)" -eq 7
+          test "$(wc -l < "$bt_evidence/cold-session.txt")" -eq 10
+          test "$(sed 's/.*pid=//' "$bt_evidence/cold-session.txt" | sort -u | wc -l)" -eq 10
           git diff --exit-code -- pubspec.yaml pubspec.lock
-          printf '### Android booking flow\n\nPassed on a fresh API 35 x86_64 emulator with the real demo data, SharedPreferences and Android secure storage. Verified UI booking, cancellation, released dates, rebooking, session restoration and logout cleanup. Cold session probe: seven distinct process IDs, no data reset between launches, interrupted activation, blocked-record cleanup, and interrupted token rotation before reply.\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '### Android booking flow\n\nPassed on a fresh API 35 x86_64 emulator with the real demo data, SharedPreferences and Android secure storage. Verified UI booking, cancellation, released dates, rebooking, session restoration and logout cleanup. Cold session probe: ten distinct process IDs, no data reset between launches, interrupted activation, blocked-record cleanup, and interrupted token rotation before reply. Simulated a lost booking response, confirmed read-only recovery after a cold launch, and checked acknowledgement on a further restart.\n' >> "$GITHUB_STEP_SUMMARY"
           BASH
           bash -n "$RUNNER_TEMP/android-booking-flow/run.sh"
       - name: Book, restore session and log out on Android

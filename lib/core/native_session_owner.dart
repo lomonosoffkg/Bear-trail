@@ -133,9 +133,19 @@ class NativeSessionOwner {
   /// no automatic retry is attempted on an ambiguous network result.
   Future<NativeSessionRecord> rotate(NativeSessionRecord handle) {
     final generation = _generation;
+    final ownedAtRequest = identical(_record, handle);
     return _serialize(() async {
       _check(generation);
-      if (!isCurrent(handle)) throw StateError('stale_native_session');
+      if (!isCurrent(handle)) {
+        // Expiry may have cleared the handle while this request was queued.
+        // Never let a stale request clean up a successor or an unrelated login.
+        if (ownedAtRequest &&
+            _record == null &&
+            _revocationToken == handle.token) {
+          throw await _cleanup();
+        }
+        throw StateError('stale_native_session');
+      }
       final rotation = NativeSessionRotation(
         current: handle,
         invalidate: () => _record = null,

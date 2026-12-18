@@ -254,6 +254,43 @@ void main() {
     expect(f.revoked, [f.record.token]);
   });
 
+  for (final rollback in [false, true]) {
+    test('queued rotation cleans up an expired login (rollback: $rollback)', () async {
+      final f = _Fixture();
+      f.rotationReply = Completer<String>()..complete(List.filled(64, 'b').join());
+      final store = await f.login();
+      addTearDown(store.dispose);
+      final old = store.bookingHistorySession!;
+      final rotation = store.rotateNativeSession();
+      // The store detached its handle, but the owner runs on its future queue.
+      expect(store.user, isNull);
+      f.now = f.record.expiresAt;
+      if (rollback) {
+        expect(f.owner.current, isNull);
+        f.now = 1000;
+      }
+      expect(await rotation, isFalse);
+      expect(f.rotationStarted.isCompleted, isFalse);
+      expect(f.owner.current, isNull);
+      expect(f.revoked, [f.record.token]);
+      expect(f.secure.values, isEmpty);
+      expect(f.prefs.values.values.single, 'blocked');
+      await expectLater(store.loadBookingHistory(old), throwsStateError);
+      expect(f.reads, 0);
+
+      // A rolled-back clock cannot restore the credential. The same owner
+      // must be able to accept an explicit login without a process restart.
+      f.now = 1000;
+      expect(await store.initialize(), isTrue);
+      expect(store.user, isNull);
+      expect(f.verified, [f.record.token]);
+      expect(await store.authenticate('client@example.invalid', 'test'), isTrue);
+      expect(store.user?['id'], f.record.accountId);
+      expect(store.bookingHistorySession, isNotNull);
+      expect(identical(old, store.bookingHistorySession), isFalse);
+    });
+  }
+
   test('rotation rebinds history and rejects a late old-session reply', () async {
     final f = _Fixture()..rotationReply = Completer<String>();
     final store = await f.login();
@@ -262,6 +299,8 @@ void main() {
     final pending = store.loadBookingHistory(old);
     final rejected = expectLater(pending, throwsStateError);
     final rotation = store.rotateNativeSession();
+    // Both requests saw the old record at enqueue time. Only one may rotate.
+    final duplicate = expectLater(f.owner.rotate(f.record), throwsStateError);
     await f.rotationStarted.future;
     expect(store.user, isNull);
     expect(store.bookingHistorySession, isNull);
@@ -271,9 +310,13 @@ void main() {
     final successor = List.filled(64, 'b').join();
     f.rotationReply!.complete(successor);
     expect(await rotation, isTrue);
+    await duplicate;
     expect(store.user?['id'], f.record.accountId);
     expect(f.owner.current?.token, successor);
     expect(f.owner.current?.expiresAt, f.record.expiresAt);
+    expect(f.revoked, isEmpty);
+    expect(f.secure.values, hasLength(1));
+    expect(f.prefs.values.values.single, 'active');
     final next = store.bookingHistorySession!;
     expect(identical(old, next), isFalse);
     await expectLater(store.loadBookingHistory(old), throwsStateError);

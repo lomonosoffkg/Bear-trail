@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:bear_trail/core/booking_recovery.dart';
 import 'package:bear_trail/core/engine.dart';
 import 'package:bear_trail/core/gateway.dart';
 import 'package:bear_trail/core/native_session_owner.dart';
 import 'package:bear_trail/core/native_session_rotation.dart';
 import 'package:bear_trail/core/native_session_storage.dart';
+import 'package:bear_trail/core/quoted_booking.dart';
 import 'package:bear_trail/core/store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -13,7 +15,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Debug-only entry point, never selected by the ordinary application build.
-// The host stops and starts the same installed app seven times. The phase
+// The host stops and starts the same installed app ten times. The phase
 // marker models a synthetic server fixture, not a production identity API.
 const _phaseKey = 'bear_cold_session_ci_phase';
 const _account = 'cold-ci-account';
@@ -108,6 +110,108 @@ void _report(String status) {
   debugPrint(status);
 }
 
+// Independent synthetic server receipt. Only the random fixture ID goes in
+// preferences. The client must recover its own intent from secure storage.
+class _ColdBooking {
+  _ColdBooking(this.prefs, this.phase);
+
+  static const _receipt = 'bear_cold_ci_server_receipt';
+  static const _start = '2030-05-10';
+  static const _end = '2030-05-13';
+  static const _daily = 1050025;
+  static const _total = _daily * 3;
+  final SharedPreferencesAsync prefs;
+  final String? phase;
+  final actions = <String>[];
+  String? quotedId;
+
+  Future<BookingJson> send(String action, BookingJson input) async {
+    actions.add(action);
+    final id = input['id'];
+    if (id is! String || id.isEmpty) throw StateError('missing_booking_id');
+    if (phase == 'recover-booking') {
+      _require(action == 'getReservation' && input.length == 1, 'read_only');
+      _require(await prefs.getString(_receipt) == id, 'wrong_receipt');
+      return {
+        'id': id,
+        'carId': '1',
+        'startDay': _start,
+        'endDay': _end,
+        'totalMinor': _total,
+        'currency': 'KGS',
+        'status': 'pending',
+      };
+    }
+    _require(phase == 'interrupt-booking', 'unexpected_booking_action');
+    _require(input['carId'] == '1' && input['routeId'] == null, 'car');
+    _require(input['startDay'] == _start && input['endDay'] == _end, 'dates');
+    _require(await prefs.getString(_receipt) == null, 'duplicate_booking');
+    if (action == 'quoteRental') {
+      _require(actions.length == 1, 'duplicate_quote');
+      quotedId = id;
+      return {
+        'id': id,
+        'dailyRateMinor': _daily,
+        'totalMinor': _total,
+        'currency': 'KGS',
+        'policyRevision': 1,
+        'expiresAt': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300,
+      };
+    }
+    _require(action == 'reserveRental' && actions.length == 2, 'write_once');
+    _require(id == quotedId, 'changed_booking_id');
+    _require(input['acceptedTotalMinor'] == _total, 'accepted_total');
+    _require(input['acceptedCurrency'] == 'KGS', 'accepted_currency');
+    await prefs.setString(_receipt, id);
+    _require(await prefs.getString(_receipt) == id, 'receipt_commit');
+    await prefs.setString(_phaseKey, 'recover-booking');
+    _require(await prefs.getString(_phaseKey) == 'recover-booking', 'phase');
+    _report('BT_COLD_SESSION_PASS: interrupt-booking pid=$pid');
+    // The host kills the process after the synthetic commit, before a reply.
+    return Completer<BookingJson>().future;
+  }
+
+  Future<BookingJson?> request(TrailStore store) => store.requestQuotedRental(
+    carId: '1',
+    startDay: _start,
+    endDay: _end,
+    mode: 'self',
+    extras: const [],
+    confirm: (quote) async =>
+        quote.totalMinor == _total && quote.currency == 'KGS',
+  );
+
+  Future<void> recover(TrailStore store) async {
+    final view = await store.inspectQuotedRecovery();
+    if (view == null) throw StateError('missing_secure_intent');
+    final intent = view.intent;
+    _require(intent.terms.id == await prefs.getString(_receipt), 'original_id');
+    _require(intent.totalMinor == _total && intent.currency == 'KGS', 'amount');
+    _require(await request(store) == null, 'unresolved_block');
+    _require(store.error == 'quoteRecoveryRequired', 'unresolved_reason');
+    _require(actions.isEmpty, 'unexpected_automatic_request');
+    final result = await store.resolveQuotedRecovery(
+      view,
+      QuotedRecoveryAction.check,
+    );
+    _require(result?['status'] == 'pending', 'recovered_status');
+    _require(result?['id'] == intent.terms.id, 'recovered_id');
+    _require(await store.inspectQuotedRecovery() != null, 'premature_cleanup');
+    _require(await store.acknowledgeRecoveredBooking(view), 'acknowledge');
+    _require(actions.length == 1 && actions.single == 'getReservation', 'replay');
+    await prefs.setString(_phaseKey, 'booking-cleared');
+    _require(await prefs.getString(_phaseKey) == 'booking-cleared', 'phase');
+  }
+
+  Future<void> verifyCleared(TrailStore store) async {
+    _require(await prefs.getString(_receipt) != null, 'lost_server_receipt');
+    _require(await store.inspectQuotedRecovery() == null, 'intent_returned');
+    _require(store.error == null && actions.isEmpty, 'cleanup_read_failed');
+    _require(await store.logout(), 'booking_logout');
+    await prefs.remove(_receipt);
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!kDebugMode ||
@@ -139,15 +243,21 @@ Future<void> main() async {
           phase == 'interrupt-save' ||
           phase == 'recover-blocked' ||
           phase == 'interrupt-rotate' ||
-          phase == 'recover-rotation',
+          phase == 'recover-rotation' ||
+          phase == 'interrupt-booking' ||
+          phase == 'recover-booking' ||
+          phase == 'booking-cleared',
       'unexpected_phase',
     );
     final fixture = _Fixture(
       phase == 'restore' ||
           phase == 'recover-blocked' ||
-          phase == 'recover-rotation',
+          phase == 'recover-rotation' ||
+          phase == 'recover-booking' ||
+          phase == 'booking-cleared',
       rotated: phase == 'recover-rotation',
     );
+    final booking = _ColdBooking(prefs, phase);
     final sessionStorage = phase == 'interrupt-save'
         ? _PausedActivationStorage(
             origin: origin,
@@ -214,6 +324,15 @@ Future<void> main() async {
       storage: secure,
       nativeSessionOwner: owner,
       nativeLogin: fixture.login,
+      quotedBookingFactory: (account, token) {
+        _require(account == _account && token == _token, 'booking_identity');
+        return BookingRecoveryJournal.secure(
+          client: QuotedBookingClient(booking.send),
+          accountId: account,
+          environment: origin.origin,
+          storage: secure,
+        );
+      },
       bookingHistoryTransportFactory: (account, token) {
         _require(account == _account && token == _token, 'history_identity');
         return (action, input) async {
@@ -312,7 +431,7 @@ Future<void> main() async {
       _require(sessionStore.bookingHistorySession != null, 'rotation_history');
       await sessionStore.rotateNativeSession();
       throw StateError('unexpected_rotation_return');
-    } else {
+    } else if (phase == 'recover-rotation') {
       _require(fixture.rotated && fixture.active, 'rotation_server_committed');
       _require(await secure.containsKey(key: key), 'rotation_interrupted_record');
       _require(await prefs.getString(marker) == 'blocked', 'rotation_marker');
@@ -329,8 +448,29 @@ Future<void> main() async {
         await prefs.getString(marker) == 'blocked',
         'rotation_recovery_marker',
       );
-      await prefs.setString(_phaseKey, 'complete');
-      _require(await prefs.getString(_phaseKey) == 'complete', 'phase_commit');
+      await prefs.setString(_phaseKey, 'interrupt-booking');
+      _require(await prefs.getString(_phaseKey) == 'interrupt-booking', 'phase');
+    } else if (phase == 'interrupt-booking') {
+      _require(await sessionStore.initialize(), 'booking_initialize');
+      _require(sessionStore.user == null, 'booking_initial_guest');
+      _require(
+        await sessionStore.authenticate('cold@example.invalid', 'synthetic-cold-ci'),
+        'booking_login',
+      );
+      await booking.request(sessionStore);
+      throw StateError('unexpected_booking_reply');
+    } else {
+      _require(await sessionStore.initialize(), 'booking_restore');
+      _require(sessionStore.user?['id'] == _account, 'booking_account');
+      _require(fixture.verifications == 1, 'booking_reverification');
+      if (phase == 'recover-booking') {
+        await booking.recover(sessionStore);
+      } else {
+        await booking.verifyCleared(sessionStore);
+        _require(!await secure.containsKey(key: key), 'booking_logout_key');
+        await prefs.setString(_phaseKey, 'complete');
+        _require(await prefs.getString(_phaseKey) == 'complete', 'phase_commit');
+      }
     }
     _report('BT_COLD_SESSION_PASS: $stage pid=$pid');
   } catch (error) {

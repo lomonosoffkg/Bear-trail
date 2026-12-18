@@ -1,9 +1,9 @@
 # Quoted booking recovery (isolated mobile module)
 
-The journal is not wired to the demo or live app. The future UI must construct
+The normal demo and live entry points do not supply a journal. Use
 one coordinator for a verified stable account and canonical API environment,
 with a transport bound to that same session. Use the secure storage factory
-on native clients; never use plain SharedPreferences for this record.
+on native clients. Never use plain SharedPreferences for this record.
 
 Before sending a user-accepted reservation, persist its original ID, terms,
 amount and currency. A crash or ambiguous reply must not generate a new ID.
@@ -13,8 +13,8 @@ the user sees the verified state and explicitly acknowledges it. Do not show
 cancelled as active. A storage failure blocks the write. Malformed or unresolved
 records remain intact for a future explicit recovery process.
 
-One in-process coordinator serializes access; cross-process locking, actual
-session binding and UI integration remain release gates. The existing demo and network
+One in-process coordinator serializes access. Cross-process locking and
+production session binding remain release gates. The existing demo and network
 gateway are unchanged. No real session, remote database, customer or GPX data
 is used in these tests.
 
@@ -37,7 +37,7 @@ retirement. A reservation_exists result must be reconciled against the
 original terms and amount; abandonment never cancels an existing booking.
 Any other response or error preserves the journal. Acknowledgement is
 still required before deleting the exact local record. UI integration,
-real session binding and native secure storage tests remain release gates.
+real session binding and physical-device validation remain release gates.
 
 ## Vehicle screen boundary
 
@@ -52,5 +52,25 @@ inspection (different stored record, account, environment or authenticated
 coordinator) cannot trigger a write or acknowledgement. A verified result
 remains in secure storage until acknowledged; closing the dialog preserves it.
 The composition root still does not supply a commercial transport. The new
-widget tests use synthetic sessions and in-memory storage; native secure
-storage and the real cross-client API remain separate release gates.
+widget tests use synthetic sessions and in-memory storage. The separate
+process tests below use native storage with a synthetic service.
+
+## Booking recovery on cold launch
+
+The debug-only cold-session probe uses the platform secure storage plugin
+and an isolated account. Its last three processes exercise the same installed
+app and data container, with no reinstall or data reset.
+
+1. The fixture records a synthetic reservation and withholds the response.
+   The host terminates the app while the request is unresolved.
+2. A new process verifies the account and reads the original intent. It
+   rejects a fresh quote, checks the same ID and amount via one getReservation
+   call, and requires acknowledgement before clearing the journal.
+3. Another process restores the account and verifies that the journal stays
+   empty without a booking request. It then logs out.
+
+Only a random synthetic receipt ID and the host phase are needed to simulate
+the server across processes. The client recovers its booking through
+BookingRecoveryJournal.secure. The probe checks the store and persistence
+boundary. A deployed identity service, live booking API and physical iPhone
+still require separate validation.
