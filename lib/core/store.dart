@@ -755,7 +755,10 @@ class TrailStore extends ChangeNotifier {
     if (!_sessionValid) await _endNative(owner);
     if (_nativeHandle != null) throw const TrailError('forbidden');
     final issued = await issue();
-    final handle = await owner.acceptIssued(issued);
+    final handle = await owner.acceptIssued(
+      issued,
+      isActive: () => !_disposed,
+    );
     await _nativeSnapshot(owner, handle);
   });
 

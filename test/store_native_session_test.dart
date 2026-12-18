@@ -34,6 +34,7 @@ class _Prefs implements SharedPreferencesAsync {
 
 class _Secure implements FlutterSecureStorage {
   final values = <String, String>{};
+  int writes = 0;
   final keys = <String>{};
 
   @override
@@ -44,6 +45,7 @@ class _Secure implements FlutterSecureStorage {
       case #read:
         return Future<String?>.value(values[key]);
       case #write:
+        writes++;
         values[key] = invocation.namedArguments[#value] as String;
         return Future<void>.value();
       case #delete:
@@ -73,6 +75,8 @@ class _Fixture implements Gateway {
   bool snapshotFailure = false;
   String? rotatedToken;
   Completer<String>? rotationReply;
+  Completer<String?>? verificationReply;
+  final verificationStarted = Completer<void>();
   final rotationStarted = Completer<void>();
   String get activeToken => rotatedToken ?? record.token;
   late NativeSessionOwner owner;
@@ -104,6 +108,11 @@ class _Fixture implements Gateway {
       nowMilliseconds: () => now,
       verifyAccount: (token) async {
         verified.add(token);
+        final reply = verificationReply;
+        if (reply != null) {
+          verificationStarted.complete();
+          return reply.future;
+        }
         return record.accountId;
       },
       rotateToken: (token, {required expiresAt}) async {
@@ -187,6 +196,48 @@ void main() {
     expect(await store.logout(), isTrue);
     expect(f.revoked, [f.record.token]);
     expect(f.secure.values, isEmpty);
+  });
+
+  test('late issued proof after disposal is revoked without saving', () async {
+    final f = _Fixture();
+    final store = f.fresh();
+    expect(await store.initialize(), isTrue);
+    final started = Completer<void>();
+    final reply = Completer<Object?>();
+    final writes = f.secure.writes;
+    final login = store.authenticateIssued(() {
+      started.complete();
+      return reply.future;
+    });
+    await started.future;
+    store.dispose();
+    reply.complete({'token': f.record.token, 'expiresAt': f.record.expiresAt});
+    expect(await login, isFalse);
+    expect(f.verified, isEmpty);
+    expect(f.revoked, [f.record.token]);
+    expect(f.secure.writes, writes);
+    expect(f.secure.values, isEmpty);
+    expect(f.owner.current, isNull);
+  });
+
+  test('disposal during proof verification prevents saving', () async {
+    final f = _Fixture()..verificationReply = Completer<String?>();
+    final store = f.fresh();
+    expect(await store.initialize(), isTrue);
+    final writes = f.secure.writes;
+    final login = store.authenticateIssued(() async => {
+      'token': f.record.token,
+      'expiresAt': f.record.expiresAt,
+    });
+    await f.verificationStarted.future;
+    store.dispose();
+    f.verificationReply!.complete(f.record.accountId);
+    expect(await login, isFalse);
+    expect(f.verified, [f.record.token]);
+    expect(f.revoked, [f.record.token]);
+    expect(f.secure.writes, writes);
+    expect(f.secure.values, isEmpty);
+    expect(f.owner.current, isNull);
   });
 
   test('issued proof cannot supply account identity', () async {

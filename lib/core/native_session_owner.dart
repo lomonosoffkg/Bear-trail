@@ -106,7 +106,10 @@ class NativeSessionOwner {
   /// absolute epoch milliseconds). Identity is derived independently from
   /// the server verifier, never from email or a caller-supplied account ID.
   /// This is a composition boundary, not a provider or HTTP endpoint.
-  Future<NativeSessionRecord> acceptIssued(Object? issued) async {
+  Future<NativeSessionRecord> acceptIssued(
+    Object? issued, {
+    bool Function()? isActive,
+  }) async {
     final generation = _generation;
     if (issued is! Map<String, dynamic> ||
         issued.length != 2 ||
@@ -121,17 +124,31 @@ class NativeSessionOwner {
       throw StateError('invalid_issued_session');
     }
     return _serialize(() async {
-      _check(generation);
+      // A late one-time exchange must not activate a disposed login flow.
+      // Do not touch storage or revoke an already-owned token in this path.
+      if (generation != _generation || isActive?.call() == false) {
+        if (_revocationToken != token) {
+          await _attempt(() => revokeToken(token));
+        }
+        throw StateError('native_session_superseded');
+      }
+      void checkActive() {
+        _check(generation);
+        if (isActive?.call() == false) {
+          throw StateError('native_session_superseded');
+        }
+      }
+
       _requireEmpty();
       _revocationToken = token;
       try {
         await storage.blockRestore();
-        _check(generation);
+        checkActive();
         if (expiresAt <= _now()) {
           throw StateError('native_session_expired');
         }
         final accountId = await verifyAccount(token);
-        _check(generation);
+        checkActive();
         if (accountId == null || expiresAt <= _now()) {
           throw StateError('native_session_verification_failed');
         }
@@ -141,9 +158,9 @@ class NativeSessionOwner {
           expiresAt: expiresAt,
         );
         await storage.saveRecord(record);
-        _check(generation);
+        checkActive();
         await storage.activateRestore();
-        _check(generation);
+        checkActive();
         if (expiresAt <= _now()) {
           throw StateError('native_session_expired');
         }
