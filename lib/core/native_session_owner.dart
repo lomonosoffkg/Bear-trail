@@ -235,8 +235,14 @@ class NativeSessionOwner {
       _requireEmpty();
       try {
         final record = await storage.restoreVerifiedRecord((record) async {
-          _revocationToken = record.token;
-          return _verifiedAccount(record.token, record.expiresAt);
+          final account = await _verifiedAccount(record.token, record.expiresAt);
+          // A cached bearer is not owned until its identity is verified.
+          // A transport or deadline error must not revoke an unrelated
+          // valid server session merely because it was found in local storage.
+          if (account == record.accountId) {
+            _revocationToken = record.token;
+          }
+          return account;
         });
         _check(generation);
         if (record == null || record.expiresAt <= _now()) {

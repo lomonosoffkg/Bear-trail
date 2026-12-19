@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bear_trail/core/native_session_http.dart';
 import 'package:bear_trail/core/native_session_owner.dart';
 import 'package:bear_trail/core/native_session_rotation.dart';
 import 'package:bear_trail/core/native_session_storage.dart';
@@ -371,6 +372,7 @@ void main() {
         final lateToken = List.filled(64, 'c').join();
         final cachedToken = List.filled(64, 'd').join();
         String? active = firstToken;
+        var identityUnavailable = false;
         final calls = <String>[];
         server.listen((request) async {
           await request.drain<void>();
@@ -390,6 +392,9 @@ void main() {
           } else if (!authorized) {
             response.statusCode = 401;
             response.write('{"error":"unauthenticated"}');
+          } else if (action == 'identity' && identityUnavailable) {
+            response.statusCode = 503;
+            response.write('{"error":"unavailable"}');
           } else if (action == 'identity') {
             response.write(jsonEncode({
               'accountId': 'fixture',
@@ -463,8 +468,41 @@ void main() {
         );
         expect(owner.current, isNull);
         expect(f.secure.values, isEmpty);
+        expect(active, cachedToken);
+        expect(calls.sublist(7), ['identity']);
+        expect(f.prefs.values.values.single, 'blocked');
+
+        // A temporary identity-service failure cannot establish ownership
+        // either. Clear the local record, but never send a remote logout.
+        await saved.blockRestore();
+        await saved.saveRecord(NativeSessionRecord(
+          token: cachedToken,
+          accountId: 'different-fixture',
+          expiresAt: expiry,
+        ));
+        await saved.activateRestore();
+        identityUnavailable = true;
+        owner = makeOwner();
+        final callsBeforeOutage = calls.length;
+        await expectLater(
+          owner.restore(), throwsA(isA<NativeRotationFailure>()),
+        );
+        expect(owner.current, isNull);
+        expect(f.secure.values, isEmpty);
+        expect(f.prefs.values.values.single, 'blocked');
+        expect(active, cachedToken);
+        expect(calls.sublist(callsBeforeOutage), ['identity']);
+        identityUnavailable = false;
+        // Verify that the real server still recognizes the synthetic token.
+        final http = NativeSessionHttp(
+          origin,
+          createClient: () => _SocketClientFactory().createHttpClient(trust)
+            ..findProxy = (_) => 'DIRECT',
+        );
+        expect((await http.identity(cachedToken, platform: 'ios'))?.accountId,
+            'fixture');
+        await http.logout(cachedToken);
         expect(active, isNull);
-        expect(calls.sublist(7), ['identity', 'logout']);
       } finally {
         await server.close(force: true);
       }
