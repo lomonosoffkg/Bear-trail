@@ -69,6 +69,7 @@ jobs:
             bt_exit=$?
             trap - EXIT
             set +e
+            rm -f "$RUNNER_TEMP/quoted-session-tls.json"
             if [ "$bt_exit" -ne 0 ]; then
               timeout 15s adb -s "$bt_device" logcat -d -t 2000 -v threadtime 'flutter:I' 'AndroidRuntime:E' '*:S' > "$bt_evidence/failure-logcat.txt" 2>&1
               timeout 10s adb -s "$bt_device" exec-out screencap -p > "$bt_evidence/failure.png"
@@ -95,7 +96,6 @@ jobs:
             2>&1 | tee "$bt_evidence/test.log"
           grep -Fq 'BT_SECURE_STORAGE: fresh store restored demo session' "$bt_evidence/test.log"
           grep -Fq 'BT_SECURE_STORAGE: logout cleared key; no session restored' "$bt_evidence/test.log"
-          trap 'rm -f "$RUNNER_TEMP/quoted-session-tls.json"' EXIT
           python3 tool/generate_native_ci_tls.py "$RUNNER_TEMP/quoted-session-tls.json"
           flutter test integration_test/quoted_booking_flow_test.dart \
             --device-id "$bt_device" \
