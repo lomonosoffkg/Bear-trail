@@ -106,6 +106,20 @@ class Fixture implements Gateway {
     expect(active, isTrue);
     actions.add(action);
     switch (action) {
+      case 'getRentalCalendar':
+        expect(input.keys, unorderedEquals(['carId', 'startDay', 'endDay']));
+        expect(input['carId'], '1');
+        final first = TrailEngine.parseDay(input['startDay'] as String);
+        final last = TrailEngine.parseDay(input['endDay'] as String);
+        expect(first.day, 1);
+        expect(last, DateTime.utc(first.year, first.month + 1));
+        return {
+          'days': [
+            for (var day = first; day.isBefore(last);
+                day = day.add(const Duration(days: 1)))
+              {'day': TrailEngine.dateKey(day), 'available': day.day != 8},
+          ],
+        };
       case 'getRentalAvailability':
         expect(input.keys, unorderedEquals(['carId', 'startDay', 'endDay']));
         expect(input['carId'], '1');
@@ -439,9 +453,15 @@ void main() {
       DateTime.utc(today.year, today.month + 1, 13),
     );
     await helpers.openFirstCar(tester, store);
-    await helpers.chooseDates(tester, store, start, end);
+    await helpers.chooseDates(tester, store, start, end,
+      blockedDay: TrailEngine.dateKey(DateTime.utc(today.year, today.month + 1, 8)),
+    );
     await helpers.waitUntil(tester, () => !store.busy);
-    expect(fixture.actions, ['getRentalAvailability']);
+    final calendarActions = fixture.actions
+        .takeWhile((a) => a == 'getRentalCalendar').toList();
+    expect(calendarActions, isNotEmpty);
+    expect(fixture.actions, [...calendarActions, 'getRentalAvailability']);
+    debugPrint('BT_NATIVE_SHARED_CALENDAR_PASS: $platform');
     expect(fixture.quote, isNull);
     expect(fixture.reservation, isNull);
     final book = find.widgetWithText(FilledButton, store.t('book'));
@@ -449,6 +469,7 @@ void main() {
     await tester.tap(book);
     await tester.pumpAndSettle();
     expect(fixture.actions, [
+      ...calendarActions,
       'getRentalAvailability', // Date selection, read-only.
       'getRentalAvailability', // Fresh preflight before quote.
       'quoteRental',
@@ -460,6 +481,7 @@ void main() {
     await tester.tap(find.byKey(const Key('quoted-server-confirm')));
     await tester.pumpAndSettle();
     expect(fixture.actions, [
+      ...calendarActions,
       'getRentalAvailability',
       'getRentalAvailability',
       'quoteRental',

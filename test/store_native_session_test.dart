@@ -69,6 +69,14 @@ class _Fixture implements Gateway {
   final history = Completer<Json>();
   final actions = <String>[];
   BookingJson inventoryResult = {'available': true};
+  BookingJson calendarResult = {
+    'days': [
+      {'day': '2027-02-20', 'available': true},
+      {'day': '2027-02-21', 'available': false},
+    ],
+  };
+  Completer<BookingJson>? calendarReply;
+  final calendarStarted = Completer<void>();
   String? pending;
   int now = 1000;
   int reads = 0;
@@ -138,6 +146,17 @@ class _Fixture implements Gateway {
         environment: 'fixture',
         client: QuotedBookingClient((action, input) async {
           actions.add(action);
+          if (action == 'getRentalCalendar') {
+            expect(input, {
+              'carId': '1',
+              'startDay': '2027-02-20',
+              'endDay': '2027-02-22',
+            });
+            if (!calendarStarted.isCompleted) calendarStarted.complete();
+            final reply = calendarReply;
+            if (reply != null) return await reply.future;
+            return calendarResult;
+          }
           if (action == 'getRentalAvailability') {
             expect(input, {
               'carId': '1',
@@ -442,6 +461,56 @@ void main() {
       expect(await store.logout(), isTrue);
     });
   }
+
+  test('shared calendar reads only the current verified session', () async {
+    final f = _Fixture();
+    final store = await f.login();
+    addTearDown(store.dispose);
+    final epoch = store.beginQuotedCalendar();
+    expect(epoch, isNotNull);
+    expect(await store.loadQuotedCalendar(
+      epoch, carId: '1', startDay: '2027-02-20', endDay: '2027-02-22',
+    ), {'2027-02-20': true, '2027-02-21': false});
+    expect(f.actions, ['getRentalCalendar']);
+    expect(f.pending, isNull);
+    expect(await store.logout(), isTrue);
+    expect(store.isCurrentQuotedCalendar(epoch), isFalse);
+    await expectLater(store.loadQuotedCalendar(
+      epoch, carId: '1', startDay: '2027-02-20', endDay: '2027-02-22',
+    ), throwsA(isA<TrailError>()));
+    expect(f.actions, ['getRentalCalendar']);
+  });
+
+  test('late calendar reply cannot survive logout', () async {
+    final f = _Fixture()..calendarReply = Completer<BookingJson>();
+    final store = await f.login();
+    addTearDown(store.dispose);
+    final epoch = store.beginQuotedCalendar();
+    final pending = store.loadQuotedCalendar(
+      epoch, carId: '1', startDay: '2027-02-20', endDay: '2027-02-22',
+    );
+    final rejected = expectLater(pending, throwsA(isA<TrailError>()));
+    await f.calendarStarted.future;
+    expect(store.busy, isFalse);
+    expect(await store.logout(), isTrue);
+    f.calendarReply!.complete(f.calendarResult);
+    await rejected;
+    expect(store.isCurrentQuotedCalendar(epoch), isFalse);
+    expect(f.actions, ['getRentalCalendar']);
+    expect(f.pending, isNull);
+  });
+
+  test('malformed calendar never establishes availability', () async {
+    final f = _Fixture()..calendarResult = {'days': []};
+    final store = await f.login();
+    addTearDown(store.dispose);
+    await expectLater(store.loadQuotedCalendar(
+      store.beginQuotedCalendar(), carId: '1',
+      startDay: '2027-02-20', endDay: '2027-02-22',
+    ), throwsStateError);
+    expect(f.pending, isNull);
+    expect(await store.logout(), isTrue);
+  });
 
   test('expiry during journal persistence prevents a reservation', () async {
     final f = _Fixture();

@@ -244,8 +244,9 @@ Future<void> chooseDates(
   WidgetTester tester,
   TrailStore store,
   String start,
-  String end,
-) async {
+  String end, {
+  String? blockedDay,
+}) async {
   final dates = find.text(store.t('dates'));
   await scrollToVehicleControl(tester, dates);
   await tester.tap(dates);
@@ -262,6 +263,16 @@ Future<void> chooseDates(
       ),
     );
     await tester.pumpAndSettle();
+  }
+  if (blockedDay != null) {
+    final occupied = find.byWidgetPredicate(
+      (widget) => widget is Semantics &&
+          widget.properties.label == "$blockedDay · ${store.t('taken')}",
+    );
+    expect(occupied, findsOneWidget);
+    final tap = find.descendant(of: occupied, matching: find.byType(InkWell));
+    expect(tap, findsOneWidget);
+    expect(tester.widget<InkWell>(tap).onTap, isNull);
   }
   for (final day in [start, end]) {
     final date = freeDay(day);

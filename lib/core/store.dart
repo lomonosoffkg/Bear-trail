@@ -75,7 +75,7 @@ class TrailStore extends ChangeNotifier {
   // Trusted composition root only. No production session adapter is configured.
   final BookingRecoveryJournal Function(String accountId, String token)?
       quotedBookingFactory;
-  ({String accountId, String token, BookingRecoveryJournal journal})?
+  ({Object epoch, String accountId, String token, BookingRecoveryJournal journal})?
       _quotedSession;
 
   // Explicit injection only; main.dart does not configure the service.
@@ -158,7 +158,7 @@ class TrailStore extends ChangeNotifier {
       journal.client.bindSession(() =>
           identical(_nativeHandle, handle) && _owner!.isCurrent(handle));
     }
-    _quotedSession = (accountId: id, token: token, journal: journal);
+    _quotedSession = (epoch: Object(), accountId: id, token: token, journal: journal);
     return journal;
   }
 
@@ -167,6 +167,47 @@ class TrailStore extends ChangeNotifier {
     final hex = List.generate(16, (_) => random.nextInt(256))
         .map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     return 'rental-$hex';
+  }
+
+  /// A calendar dialog belongs to one verified session. No token leaves
+  /// the store; a logout, rotation, account change or disposal invalidates it.
+  Object? beginQuotedCalendar({String? routeId}) {
+    if (!_sessionValid || !quotedRecoveryAvailable ||
+        (routeId != null && !canOpenRoute(routeId))) return null;
+    _currentQuotedJournal();
+    return _quotedSession!.epoch;
+  }
+
+  bool isCurrentQuotedCalendar(Object? epoch, {String? routeId}) {
+    final session = _quotedSession;
+    return epoch != null && _sessionValid && quotedRecoveryAvailable &&
+        session != null && identical(session.epoch, epoch) &&
+        session.token == _token && session.accountId == user?['id'] &&
+        (routeId == null || canOpenRoute(routeId));
+  }
+
+  /// Read-only, no global busy lock: logout must be able to invalidate
+  /// an in-flight calendar request. A late result is never returned.
+  Future<Map<String, bool>> loadQuotedCalendar(
+    Object? epoch, {
+    required String carId,
+    required String startDay,
+    required String endDay,
+    String? routeId,
+  }) async {
+    bool current() => isCurrentQuotedCalendar(epoch, routeId: routeId);
+    if (!current()) throw const TrailError('forbidden');
+    final client = _quotedSession!.journal.client;
+    try {
+      final days = await client.getRentalCalendar(
+        carId: carId, startDay: startDay, endDay: endDay,
+      );
+      if (!current()) throw const TrailError('forbidden');
+      return days;
+    } catch (_) {
+      if (!current()) throw const TrailError('forbidden');
+      rethrow;
+    }
   }
 
   /// Read-only selected-date preview. A positive answer is never a hold;
