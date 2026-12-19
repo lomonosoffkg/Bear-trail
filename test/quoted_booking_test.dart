@@ -28,6 +28,52 @@ void main() {
     'status': status,
   };
 
+  test('inventory refresh reads only vehicle dates and never caches a hold', () async {
+    final t = terms('synthetic-route');
+    var calls = 0;
+    final client = QuotedBookingClient((action, input) async {
+      expect(action, 'getRentalAvailability');
+      expect(input, {
+        'carId': t.carId,
+        'startDay': t.startDay,
+        'endDay': t.endDay,
+      });
+      calls++;
+      if (calls == 2) throw StateError('offline');
+      return {'available': calls == 1};
+    });
+    expect(await client.getRentalAvailability(t), isTrue);
+    await expectLater(client.getRentalAvailability(t), throwsStateError);
+    expect(await client.getRentalAvailability(t), isFalse);
+    expect(calls, 3);
+  });
+
+  test('inventory refuses malformed and overbroad replies', () async {
+    for (final result in <BookingJson>[
+      {},
+      {'available': 1},
+      {'available': 'false'},
+      {'available': true, 'owner': 'other'},
+    ]) {
+      final client = QuotedBookingClient((action, input) async => result);
+      await expectLater(client.getRentalAvailability(terms()), throwsStateError);
+    }
+  });
+
+  test('inventory ignores late results when the booking session changes', () async {
+    var active = true;
+    var calls = 0;
+    final client = QuotedBookingClient((action, input) async {
+      calls++;
+      active = false;
+      return {'available': true};
+    });
+    client.bindSession(() => active);
+    await expectLater(client.getRentalAvailability(terms()), throwsStateError);
+    await expectLater(client.getRentalAvailability(terms()), throwsStateError);
+    expect(calls, 1);
+  });
+
   test('ordinary and route commands use exact server terms', () async {
     for (final route in [null, 'synthetic-route']) {
       final t = terms(route);

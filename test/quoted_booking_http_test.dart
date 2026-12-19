@@ -91,6 +91,30 @@ void main() {
   QuotedBookingHttp transport(_Client client) =>
       QuotedBookingHttp(endpoint, token, createClient: () => client);
 
+  test('inventory only sends dates and a vehicle under the bound session', () async {
+    final client = _Client(_Response([utf8.encode('{"available":false}')]));
+    final http = transport(client);
+    const range = {
+      'carId': 'sync-car',
+      'startDay': '2027-08-10',
+      'endDay': '2027-08-13',
+    };
+    const action = 'getRentalAvailability';
+    for (final key in ['id', 'actorId', 'platform', 'routeId']) {
+      await expectLater(http.call(action, {...range, key: 'other'}), throwsStateError);
+    }
+    expect(client.calls, 0);
+    expect(await http.call(action, range), {'available': false});
+    expect(jsonDecode(utf8.decode(client.request.bytes)), {
+      'action': action,
+      'input': range,
+    });
+    expect(client.request.headers.values[HttpHeaders.authorizationHeader],
+        'Bearer synthetic-session');
+    expect(client.calls, 1);
+    expect(client.closed, isTrue);
+  });
+
   test('exact POST envelope and immutable bearer, no redirects', () async {
     final client = _Client(_Response([utf8.encode('{"status":"pending"}')]));
     final result = await transport(client).call('getReservation', input);

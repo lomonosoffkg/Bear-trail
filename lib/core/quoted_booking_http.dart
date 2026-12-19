@@ -36,6 +36,7 @@ class QuotedBookingHttp {
   static const _rental = {'id', 'carId', 'startDay', 'endDay'};
   static const _acceptance = {'acceptedTotalMinor', 'acceptedCurrency'};
   static const _fields = <String, Set<String>>{
+    'getRentalAvailability': {'carId', 'startDay', 'endDay'},
     'quoteRental': _rental,
     'quoteRouteRental': {..._rental, 'routeId'},
     'reserveRental': {..._rental, ..._acceptance},

@@ -87,6 +87,21 @@ class QuotedBookingClient {
   final DateTime Function() _clock;
   int get _now => _clock().millisecondsSinceEpoch ~/ 1000;
 
+  /// Read current vehicle inventory only. This never holds dates, checks
+  /// route permissions, or authorizes a write. An error means unknown.
+  Future<bool> getRentalAvailability(RentalTerms terms) async {
+    final result = await _send('getRentalAvailability', {
+      'carId': terms.carId,
+      'startDay': terms.startDay,
+      'endDay': terms.endDay,
+    });
+    final available = result['available'];
+    if (result.length != 1 || available is! bool) {
+      throw StateError('invalid_availability_response');
+    }
+    return available;
+  }
+
   Future<RentalQuote> quote(RentalTerms terms) async {
     final result = await _send(
       terms.routeId == null ? 'quoteRental' : 'quoteRouteRental',
