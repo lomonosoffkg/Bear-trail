@@ -57,3 +57,9 @@ Both booking workflows now filter direct and Xcode-encoded define values before
 console and artifact logging and remove the temporary JSON on step exit.
 No production credential is involved. OpenSSL validates the generated chain.
 The new simulator/emulator results must still be confirmed in CI.
+
+### Native TLS rotation coverage
+
+The baseline `c8271c41149e36b4f13404488342ca60e6f03ed1` passed all five workflows. The device-loopback identity/logout and ten-process recovery checks passed on both platforms: [iOS booking](https://github.com/lomonosoffkg/Bear-trail/actions/runs/50436873804/job/155623615655), [Android booking](https://github.com/lomonosoffkg/Bear-trail/actions/runs/50436873792/job/155623533488).
+
+The next test extends that synthetic fixture to cover one real loopback HTTPS rotation through TrailStore and NativeSessionOwner. It checks the same account and absolute expiry, persistence of the successor, rejection of the original bearer and stale history handle, subsequent quoted booking/cancellation, and denial of the successor after logout. The two booking workflows require BT_NATIVE_ROTATE_TLS_PASS. All session credentials and booking data are synthetic; no commercial service, remote D1, signing, or deployment is configured. The new assertions require their own successful cloud run.

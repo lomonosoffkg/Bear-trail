@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:bear_trail/core/booking_recovery.dart';
 import 'package:bear_trail/core/engine.dart';
 import 'package:bear_trail/core/gateway.dart';
+import 'package:bear_trail/core/native_session_http.dart';
 import 'package:bear_trail/core/native_session_owner.dart';
 import 'package:bear_trail/core/native_session_rotation.dart';
 import 'package:bear_trail/core/quoted_booking.dart';
@@ -19,13 +20,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'booking_flow_test.dart' as helpers;
 
-// Booking remains an in-process synthetic fixture. Identity and logout use
-// real TLS on the device loopback interface with a disposable certificate.
+// Booking remains an in-process synthetic fixture. Identity, rotation and
+// logout use real TLS on the device loopback with a disposable certificate.
 class _SocketClientFactory extends HttpOverrides {}
 
 class Fixture implements Gateway {
   static const account = 'quoted-ci-account';
   static final token = List.filled(64, 'a').join();
+  static final successorToken = List.filled(64, 'b').join();
+  String currentToken = token;
+  int rotations = 0;
   static const daily = 1050025;
   static const total = daily * 3;
   final actions = <String>[];
@@ -55,12 +59,12 @@ class Fixture implements Gateway {
 
   Future<String?> verify(String session) async {
     verifications++;
-    return active && session == token ? account : null;
+    return active && session == currentToken ? account : null;
   }
 
   Future<void> revoke(String session) async {
     expect(active, isTrue);
-    expect(session, token);
+    expect(session, currentToken);
     revocations++;
     active = false;
   }
@@ -77,7 +81,7 @@ class Fixture implements Gateway {
           'cars': catalog['cars'],
           'settings': catalog['settings'],
           'orders': <Json>[],
-          'user': active && session == token
+          'user': active && session == currentToken
               ? {'id': account, 'role': 'client'}
               : null,
         };
@@ -90,8 +94,11 @@ class Fixture implements Gateway {
 
   BookingTransport bind(String id, String session) {
     expect(id, account);
-    expect(session, token);
-    return send;
+    expect(session, currentToken);
+    return (action, input) {
+      expect(active && session == currentToken, isTrue);
+      return send(action, input);
+    };
   }
 
   Future<BookingJson> send(String action, BookingJson input) async {
@@ -199,13 +206,13 @@ void main() {
           request.method == 'POST' &&
           request.uri.path == '/api/client/session/$action' &&
           request.headers.value(HttpHeaders.authorizationHeader) ==
-              'Bearer ${Fixture.token}' &&
+              'Bearer ${fixture.currentToken}' &&
           fixture.active;
       if (!authorized) {
         response.statusCode = HttpStatus.unauthorized;
         response.write('{"error":"unauthenticated"}');
       } else if (action == 'identity') {
-        final id = await fixture.verify(Fixture.token);
+        final id = await fixture.verify(fixture.currentToken);
         response.write(
           jsonEncode({
             'accountId': id,
@@ -213,8 +220,17 @@ void main() {
             'expiresAt': fixture.expiry,
           }),
         );
+      } else if (action == 'rotate' && fixture.rotations == 0) {
+        fixture.rotations++;
+        fixture.currentToken = Fixture.successorToken;
+        response.write(
+          jsonEncode({
+            'token': fixture.currentToken,
+            'expiresAt': fixture.expiry,
+          }),
+        );
       } else if (action == 'logout') {
-        await fixture.revoke(Fixture.token);
+        await fixture.revoke(fixture.currentToken);
         response.statusCode = HttpStatus.noContent;
       } else {
         response.statusCode = HttpStatus.notFound;
@@ -300,6 +316,34 @@ void main() {
     expect(await storage.containsKey(key: key), isTrue);
     expect(await prefs.getString('${key}_restore'), 'active');
     debugPrint('BT_QUOTED_FLOW: verified native session persisted');
+
+    // Rotate through the real TLS owner, preserving the verified deadline
+    // and invalidating the original UI handle before binding the successor.
+    final original = owner.current!;
+    final originalHistory = store.bookingHistorySession!;
+    expect(await store.rotateNativeSession(), isTrue);
+    expect(owner.isCurrent(original), isFalse);
+    expect(owner.current?.accountId, Fixture.account);
+    expect(owner.current?.expiresAt, fixture.expiry);
+    expect(owner.current?.token == Fixture.successorToken, isTrue);
+    expect(fixture.rotations, 1);
+    expect(fixture.verifications, 2);
+    expect(store.bookingHistorySession, isNotNull);
+    expect(identical(store.bookingHistorySession, originalHistory), isFalse);
+    await expectLater(
+      store.loadBookingHistory(originalHistory),
+      throwsStateError,
+    );
+    expect(fixture.actions, isEmpty);
+    final saved =
+        jsonDecode((await storage.read(key: key))!) as Map<String, dynamic>;
+    expect(saved['token'] == Fixture.successorToken, isTrue);
+    expect(saved['expiresAt'], fixture.expiry);
+    expect(await prefs.getString('${key}_restore'), 'active');
+    final http = NativeSessionHttp(origin, createClient: createClient);
+    expect(await http.identity(Fixture.token, platform: platform), isNull);
+    expect(sessionCalls, ['identity', 'rotate', 'identity', 'identity']);
+    debugPrint('BT_NATIVE_ROTATE_TLS_PASS: $platform');
     await tester.pumpWidget(app.BearTrail(store: store));
     await tester.pumpAndSettle();
 
@@ -385,7 +429,18 @@ void main() {
     await expectLater(store.loadBookingHistory(priorSession), throwsStateError);
     expect(owner.current, isNull);
     expect(fixture.revocations, 1);
-    expect(sessionCalls, ['identity', 'logout']);
+    expect(
+      await http.identity(Fixture.successorToken, platform: platform),
+      isNull,
+    );
+    expect(sessionCalls, [
+      'identity',
+      'rotate',
+      'identity',
+      'identity',
+      'logout',
+      'identity',
+    ]);
     debugPrint('BT_NATIVE_LOGOUT_TLS_PASS: $platform');
     expect(fixture.active, isFalse);
     expect(await storage.containsKey(key: legacy), isFalse);
