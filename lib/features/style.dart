@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 const ink = Color(0xFF151A16);
 const panel = Color(0xFF222923);
 const edge = Color(0xFF353E35);
-const sand = Color(0xFFE2AA70);
+const expeditionOrange = Color(0xFFFF681F);
 const cream = Color(0xFFF4EDE1);
 const muted = Color(0xFFAFBAAC);
 
@@ -11,7 +11,7 @@ ThemeData trailTheme() => ThemeData(
   brightness: Brightness.dark,
   scaffoldBackgroundColor: ink,
   colorScheme: const ColorScheme.dark(
-    primary: sand,
+    primary: expeditionOrange,
     onPrimary: ink,
     surface: panel,
     onSurface: cream,
@@ -34,7 +34,12 @@ ThemeData trailTheme() => ThemeData(
   ),
   navigationBarTheme: NavigationBarThemeData(
     backgroundColor: panel,
-    indicatorColor: sand.withValues(alpha: .19),
+    indicatorColor: expeditionOrange.withValues(alpha: .19),
+    iconTheme: WidgetStateProperty.resolveWith<IconThemeData?>((states) {
+      return states.contains(WidgetState.selected)
+          ? const IconThemeData(color: expeditionOrange)
+          : null;
+    }),
     labelTextStyle: const WidgetStatePropertyAll(
       TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
     ),

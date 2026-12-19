@@ -1,13 +1,37 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/gateway.dart';
 import 'core/store.dart';
+import 'core/visibility_session.dart';
 import 'features/fleet.dart';
 import 'features/profile.dart';
 import 'features/style.dart';
 import 'features/routes.dart';
+
+// An origin must be explicitly configured for a live build. Demo builds
+// never contact the public visibility API.
+VisibilitySession? _configuredVisibility() {
+  const origin = String.fromEnvironment('BEAR_VISIBILITY_ORIGIN');
+  if (apiUrl.isEmpty || origin.isEmpty) return null;
+  if (!Platform.isAndroid && !Platform.isIOS) return null;
+  final uri = Uri.tryParse(origin);
+  if (uri == null) return null;
+  try {
+    final http = PublicVisibilityHttp(uri);
+    return VisibilitySession(
+      Platform.isAndroid ? VisibilityPlatform.android : VisibilityPlatform.ios,
+      http.load,
+    );
+  } on ArgumentError {
+    // A bad build setting must not hide legal or historical information.
+    return null;
+  }
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +39,7 @@ void main() {
   final store = TrailStore(
     gateway: apiUrl.isEmpty ? DemoGateway(prefs) : ApiGateway(apiUrl),
     prefs: prefs,
+    visibility: _configuredVisibility(),
   );
   runApp(BearTrail(store: store));
   store.initialize();
@@ -54,22 +79,39 @@ class _HomeState extends State<Home> {
   void initState() {
     super.initState();
     lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        if (state == AppLifecycleState.resumed) {
+          unawaited(widget.store.resumeVisibility());
+        } else {
+          widget.store.suspendVisibility();
+        }
+      },
       onResume: () {
         if (widget.store.state != null) widget.store.refresh();
       },
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(widget.store.resumeVisibility());
+      }
+    });
   }
 
   @override
   void dispose() {
     lifecycle.dispose();
+    widget.store.suspendVisibility(notify: false);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
-    final selected = store.admin || index < 4 ? index : 0;
+    // Stable tab IDs, not positions in the changing destination list.
+    final tabs = [0, 1, 2, if (store.canShowRoutes) 3];
+    // Keep existing bookings accessible when the selected section closes.
+    final selected = tabs.contains(index) ? index : 1;
     final t = store.t;
     return Scaffold(
       appBar: AppBar(
@@ -80,7 +122,7 @@ class _HomeState extends State<Home> {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                color: sand,
+                color: expeditionOrange,
                 borderRadius: BorderRadius.circular(10),
               ),
               child: const Icon(Icons.terrain, color: ink, size: 25),
@@ -164,7 +206,6 @@ class _HomeState extends State<Home> {
                 1 => OrdersView(store: store),
                 2 => ProfileView(store: store),
                 3 => RoutesView(store: store, onBooked: () => setState(() => index = 1)),
-                4 => AdminView(store: store),
                 _ => FleetView(
                   store: store,
                   onBooked: () => setState(() => index = 1),
@@ -172,9 +213,9 @@ class _HomeState extends State<Home> {
               },
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: selected,
+        selectedIndex: tabs.indexOf(selected),
         onDestinationSelected: (value) {
-          setState(() => index = value);
+          setState(() => index = tabs[value]);
           if (widget.store.state != null && !widget.store.demo) {
             widget.store.refresh();
           }
@@ -182,24 +223,23 @@ class _HomeState extends State<Home> {
         destinations: [
           NavigationDestination(
             icon: const Icon(Icons.explore_outlined),
-            selectedIcon: const Icon(Icons.explore, color: sand),
+            selectedIcon: const Icon(Icons.explore),
             label: t('fleet'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.calendar_today_outlined),
-            selectedIcon: const Icon(Icons.event_available, color: sand),
+            selectedIcon: const Icon(Icons.event_available),
             label: t('orders'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.person_outline),
-            selectedIcon: const Icon(Icons.person, color: sand),
+            selectedIcon: const Icon(Icons.person),
             label: t('profile'),
           ),
-          NavigationDestination(icon: const Icon(Icons.route_outlined), label: t('routes')),
-          if (store.admin)
+          if (store.canShowRoutes)
             NavigationDestination(
-              icon: const Icon(Icons.tune),
-              label: t('admin'),
+              icon: const Icon(Icons.route_outlined),
+              label: t('routes'),
             ),
         ],
       ),

@@ -32,9 +32,15 @@ jobs:
       - run: dart format lib bin test
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
-      - run: flutter build apk --release --no-pub
+      # Flutter 3.38 needs pub enabled to regenerate the release registrant
+      # without dev-only native plugins such as integration_test.
+      - name: Build APK with release plugin registration
+        run: |
+          flutter build apk --release
+          git diff --exit-code -- pubspec.yaml pubspec.lock
       - uses: actions/upload-artifact@v4
         with:
           name: Bear-Trail-test-APK
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+

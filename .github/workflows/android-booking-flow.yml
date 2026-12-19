@@ -1,0 +1,196 @@
+name: Android booking flow
+
+on:
+  pull_request:
+    paths:
+      - 'integration_test/**'
+      - 'lib/**'
+      - 'android/**'
+      - 'assets/**'
+      - 'pubspec.*'
+      - 'tool/cold_session_probe.dart'
+      - '.github/workflows/android-booking-flow.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-booking-flow-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  booking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          cache: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed integration_test
+      - run: flutter analyze --no-pub integration_test
+      - run: flutter analyze --no-pub tool/cold_session_probe.dart
+      - name: Enable KVM in the disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare native test and diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/android-booking-flow"
+          # The emulator action runs script lines in separate sh processes.
+          # Keep pipefail, traps and Flutter in one Bash process.
+          cat > "$RUNNER_TEMP/android-booking-flow/run.sh" <<'BASH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          bt_evidence="${RUNNER_TEMP:?}/android-booking-flow"
+          bt_device="${ANDROID_SERIAL:?}"
+          test "$bt_device" = 'emulator-5554'
+
+          collect_android_evidence() {
+            bt_exit=$?
+            trap - EXIT
+            set +e
+            rm -f "$RUNNER_TEMP/quoted-session-tls.json"
+            if [ "$bt_exit" -ne 0 ]; then
+              timeout 15s adb -s "$bt_device" logcat -d -t 2000 -v threadtime 'flutter:I' 'AndroidRuntime:E' '*:S' > "$bt_evidence/failure-logcat.txt" 2>&1
+              timeout 10s adb -s "$bt_device" exec-out screencap -p > "$bt_evidence/failure.png"
+            fi
+            printf 'exit=%s\n' "$bt_exit" > "$bt_evidence/result.txt"
+            exit "$bt_exit"
+          }
+          trap collect_android_evidence EXIT
+
+          adb -s "$bt_device" shell getprop ro.build.version.sdk | tr -d '\r' > "$bt_evidence/api-level.txt"
+          test "$(cat "$bt_evidence/api-level.txt")" = '35'
+          # AVD data is never restored from a cache or a saved snapshot.
+          bt_installed="$(adb -s "$bt_device" shell pm list packages kg.beartrail.bear_trail)"
+          if [ -n "$bt_installed" ]; then
+            printf 'Expected a fresh emulator without the BearTrail app\n' >&2
+            exit 1
+          fi
+
+          flutter test integration_test/booking_flow_test.dart \
+            --device-id "$bt_device" \
+            --no-pub --reporter expanded --timeout 10m \
+            --dart-define=BEAR_CI_INTEGRATION=true \
+            --dart-define=BEAR_API_URL= \
+            2>&1 | tee "$bt_evidence/test.log"
+          grep -Fq 'BT_SECURE_STORAGE: fresh store restored demo session' "$bt_evidence/test.log"
+          grep -Fq 'BT_SECURE_STORAGE: logout cleared key; no session restored' "$bt_evidence/test.log"
+          python3 tool/generate_native_ci_tls.py "$RUNNER_TEMP/quoted-session-tls.json"
+          flutter test integration_test/quoted_booking_flow_test.dart \
+            --device-id "$bt_device" \
+            --no-pub --reporter expanded --timeout 10m \
+            --dart-define=BEAR_CI_INTEGRATION=true \
+            --dart-define=BEAR_API_URL= \
+            --dart-define-from-file="$RUNNER_TEMP/quoted-session-tls.json" \
+            2>&1 | python3 tool/generate_native_ci_tls.py --redact "$RUNNER_TEMP/quoted-session-tls.json" | tee "$bt_evidence/quoted-test.log"
+          rm -f "$RUNNER_TEMP/quoted-session-tls.json"
+          grep -Fq 'BT_NATIVE_TLS_PREFLIGHT_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_IDENTITY_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_IDENTITY_REJECTION_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_ROTATE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_RESTORE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_REVOKED_RESTORE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_ACCOUNT_MISMATCH_RESTORE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_UNVERIFIED_RESTORE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_LOGOUT_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_QUOTED_FLOW: exact server quote accepted and reserved' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_QUOTED_FLOW: lost cancellation reply reconciled read-only' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_QUOTED_FLOW: logout invalidated open history' "$bt_evidence/quoted-test.log"
+          # Install one debug-only probe APK, then force-stop and relaunch
+          # the same package without reinstalling or clearing data between phases.
+          flutter build apk --debug --no-pub \
+            --target tool/cold_session_probe.dart \
+            --dart-define=BEAR_CI_COLD_SESSION=true \
+            --dart-define=BEAR_API_URL=
+          bt_package=kg.beartrail.bear_trail
+          adb -s "$bt_device" install -r -t build/app/outputs/flutter-apk/app-debug.apk
+          bt_previous_pid=""
+          for bt_phase in login restore guest interrupt-save recover-blocked interrupt-rotate recover-rotation interrupt-booking recover-booking booking-cleared; do
+            adb -s "$bt_device" shell am force-stop "$bt_package"
+            for bt_wait in $(seq 1 20); do
+              bt_old="$(adb -s "$bt_device" shell pidof "$bt_package" | tr -d '\r' || true)"
+              [ -z "$bt_old" ] && break
+              sleep 1
+            done
+            test -z "$bt_old"
+            adb -s "$bt_device" shell am start -W -n "$bt_package/.MainActivity"
+            bt_pid=""
+            for bt_wait in $(seq 1 20); do
+              bt_pid="$(adb -s "$bt_device" shell pidof "$bt_package" | tr -d '\r' || true)"
+              [ -n "$bt_pid" ] && break
+              sleep 1
+            done
+            [[ "$bt_pid" =~ ^[0-9]+$ ]]
+            test "$bt_pid" != "$bt_previous_pid"
+            bt_pass="BT_COLD_SESSION_PASS: $bt_phase pid=$bt_pid"
+            bt_ok=0
+            for bt_wait in $(seq 1 90); do
+              bt_log="$(adb -s "$bt_device" logcat -d --pid="$bt_pid" -v brief -s flutter:I)"
+              if grep -Fq 'BT_COLD_SESSION_FAIL:' <<< "$bt_log"; then
+                grep -F 'BT_COLD_SESSION_FAIL:' <<< "$bt_log"
+                exit 1
+              fi
+              if grep -Fq "$bt_pass" <<< "$bt_log"; then
+                printf '%s\n' "$bt_pass" | tee -a "$bt_evidence/cold-session.txt"
+                bt_ok=1
+                break
+              fi
+              sleep 1
+            done
+            test "$bt_ok" = 1
+            test "$(adb -s "$bt_device" shell pidof "$bt_package" | tr -d '\r')" = "$bt_pid"
+            bt_previous_pid="$bt_pid"
+          done
+          adb -s "$bt_device" shell am force-stop "$bt_package"
+          test "$(wc -l < "$bt_evidence/cold-session.txt")" -eq 10
+          test "$(sed 's/.*pid=//' "$bt_evidence/cold-session.txt" | sort -u | wc -l)" -eq 10
+          git diff --exit-code -- pubspec.yaml pubspec.lock
+          printf '### Android booking flow\n\nPassed on a fresh API 35 x86_64 emulator with the real demo data, SharedPreferences and Android secure storage. Verified UI booking, cancellation, released dates, rebooking, session restoration and logout cleanup. Cold session probe: ten distinct process IDs, no data reset between launches, interrupted activation, blocked-record cleanup, and interrupted token rotation before reply. Simulated a lost booking response, confirmed read-only recovery after a cold launch, and checked acknowledgement on a further restart.\n' >> "$GITHUB_STEP_SUMMARY"
+          BASH
+          bash -n "$RUNNER_TEMP/android-booking-flow/run.sh"
+      - name: Book, restore session and log out on Android
+        timeout-minutes: 45
+        # Resolved from the v2 annotated tag on 2026-12-14.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          ram-size: 2048M
+          avd-name: beartrail-booking-ci
+          force-avd-creation: true
+          emulator-port: 5554
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -wipe-data -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash "$RUNNER_TEMP/android-booking-flow/run.sh"
+      - name: Upload functional test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-booking-flow-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/android-booking-flow
+          if-no-files-found: warn
+          retention-days: 7
