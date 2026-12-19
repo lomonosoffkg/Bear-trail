@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:bear_trail/core/booking_recovery.dart';
@@ -5,7 +6,6 @@ import 'package:bear_trail/core/engine.dart';
 import 'package:bear_trail/core/gateway.dart';
 import 'package:bear_trail/core/native_session_owner.dart';
 import 'package:bear_trail/core/native_session_rotation.dart';
-import 'package:bear_trail/core/native_session_storage.dart';
 import 'package:bear_trail/core/quoted_booking.dart';
 import 'package:bear_trail/core/store.dart';
 import 'package:bear_trail/features/profile.dart';
@@ -19,8 +19,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'booking_flow_test.dart' as helpers;
 
-// This transport is intentionally in-process. It exercises the actual root
-// widget and both client factories, not a deployed booking or identity API.
+// Booking remains an in-process synthetic fixture. Identity and logout use
+// real TLS on the device loopback interface with a disposable certificate.
+class _SocketClientFactory extends HttpOverrides {}
+
 class Fixture implements Gateway {
   static const account = 'quoted-ci-account';
   static final token = List.filled(64, 'a').join();
@@ -33,6 +35,7 @@ class Fixture implements Gateway {
   bool active = false;
   int verifications = 0;
   int revocations = 0;
+  final expiry = DateTime.now().millisecondsSinceEpoch + 3600000;
 
   Future<NativeSessionRecord> login({
     required String email,
@@ -46,7 +49,7 @@ class Fixture implements Gateway {
     return NativeSessionRecord(
       token: token,
       accountId: account,
-      expiresAt: DateTime.now().millisecondsSinceEpoch + 3600000,
+      expiresAt: expiry,
     );
   }
 
@@ -161,20 +164,76 @@ void main() {
     final fixture = Fixture();
     final prefs = SharedPreferencesAsync();
     const storage = FlutterSecureStorage();
-    final origin = Uri.parse('https://quoted-ci.invalid');
+    final certificate = base64Decode(
+      const String.fromEnvironment('BEAR_CI_TLS_CERT'),
+    );
+    final privateKey = base64Decode(
+      const String.fromEnvironment('BEAR_CI_TLS_KEY'),
+    );
+    expect(certificate, isNotEmpty);
+    expect(privateKey, isNotEmpty);
+    final server = await HttpServer.bindSecure(
+      InternetAddress.loopbackIPv4,
+      0,
+      SecurityContext()
+        ..useCertificateChainBytes(certificate)
+        ..usePrivateKeyBytes(privateKey),
+    );
+    addTearDown(() async {
+      await server.close(force: true);
+    });
+    final platform = Platform.isIOS ? 'ios' : 'android';
+    final sessionCalls = <String>[];
+    server.listen((request) async {
+      await request.drain<void>();
+      final response = request.response;
+      response.headers.set('cache-control', 'no-store, private');
+      response.headers.contentType = ContentType.json;
+      final action = request.uri.pathSegments.last;
+      sessionCalls.add(action);
+      final authorized =
+          request.method == 'POST' &&
+          request.uri.path == '/api/client/session/$action' &&
+          request.headers.value(HttpHeaders.authorizationHeader) ==
+              'Bearer ${Fixture.token}' &&
+          fixture.active;
+      if (!authorized) {
+        response.statusCode = HttpStatus.unauthorized;
+        response.write('{"error":"unauthenticated"}');
+      } else if (action == 'identity') {
+        final id = await fixture.verify(Fixture.token);
+        response.write(
+          jsonEncode({
+            'accountId': id,
+            'platform': platform,
+            'expiresAt': fixture.expiry,
+          }),
+        );
+      } else if (action == 'logout') {
+        await fixture.revoke(Fixture.token);
+        response.statusCode = HttpStatus.noContent;
+      } else {
+        response.statusCode = HttpStatus.notFound;
+      }
+      await response.close();
+    });
+    final origin = Uri.parse('https://127.0.0.1:${server.port}');
     final key = 'bear_native_session_v2_${origin.origin}';
     const legacy = 'bear_api_token_';
-    final owner = NativeSessionOwner(
-      storage: NativeSessionStorage(
-        origin: origin,
-        storage: storage,
-        prefs: prefs,
-      ),
-      verifyAccount: fixture.verify,
-      rotateToken: (token, {required expiresAt}) async {
-        fail('Unexpected session rotation');
-      },
-      revokeToken: fixture.revoke,
+    final trust = SecurityContext(withTrustedRoots: false)
+      ..setTrustedCertificatesBytes(certificate);
+    HttpClient createClient() {
+      final client = _SocketClientFactory().createHttpClient(trust);
+      client.findProxy = (_) => 'DIRECT';
+      return client;
+    }
+
+    final owner = NativeSessionOwner.withHttp(
+      origin: origin,
+      platform: platform,
+      storage: storage,
+      prefs: prefs,
+      createClient: createClient,
     );
     final store = TrailStore(
       gateway: fixture,
@@ -197,11 +256,20 @@ void main() {
     expect(store.user, isNull);
     expect(store.demo, isFalse);
     expect(
-      await store.authenticate('quoted@example.invalid', 'synthetic-fixture'),
+      await store.authenticateIssued(() async {
+        final record = await fixture.login(
+          email: 'quoted@example.invalid',
+          password: 'synthetic-fixture',
+          register: false,
+        );
+        return {'token': record.token, 'expiresAt': record.expiresAt};
+      }),
       isTrue,
     );
     expect(store.bookingHistorySession, isNotNull);
     expect(fixture.verifications, 1);
+    expect(sessionCalls, ['identity']);
+    debugPrint('BT_NATIVE_IDENTITY_TLS_PASS: $platform');
     expect(owner.current?.accountId, Fixture.account);
     expect(await storage.containsKey(key: legacy), isFalse);
     expect(await storage.containsKey(key: key), isTrue);
@@ -292,6 +360,8 @@ void main() {
     await expectLater(store.loadBookingHistory(priorSession), throwsStateError);
     expect(owner.current, isNull);
     expect(fixture.revocations, 1);
+    expect(sessionCalls, ['identity', 'logout']);
+    debugPrint('BT_NATIVE_LOGOUT_TLS_PASS: $platform');
     expect(fixture.active, isFalse);
     expect(await storage.containsKey(key: legacy), isFalse);
     expect(await storage.containsKey(key: key), isFalse);

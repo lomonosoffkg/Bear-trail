@@ -23,3 +23,16 @@ The app-side NativeSessionHttp.identity implements the POST /api/client/session/
 ## Deadline-bound HTTPS composition (isolated)
 
 `NativeSessionOwner.withHttp` explicitly binds a single trusted HTTPS origin to secure storage and bearer identity, rotation and logout, for iOS or Android. Every identity verification (issued proof, verified record, cached restoration and rotation successor) requires the exact absolute deadline and the expected platform. An altered cached deadline or mismatched successor fails closed and follows the existing cleanup path; the server may still be unreachable during best-effort revocation. The account must also match the independently verified record. The old callback remains for isolated synthetic callers, not for the HTTPS factory. The loopback TLS regression uses synthetic tokens and fake storage; it does not configure a production provider, gateway, screen or physical device. main.dart and deployment remain unchanged.
+
+## Device-loopback identity integration
+
+The quoted booking integration test now uses `NativeSessionOwner.withHttp` and
+`TrailStore.authenticateIssued` with a disposable TLS certificate on the actual
+emulator/simulator loopback interface. The test verifies the identity response,
+platform, absolute deadline, persistence, and logout via HTTPS before asserting
+that the booking history is cleared. The provider issuance, catalog, booking
+and cancellation are still synthetic/in-process fixtures; this is not the
+server D1 implementation or production sign-in. Both booking workflows generate
+a new one-day test-only key and certificate in runner temporary storage and
+require the two TLS success markers. No trust override or customer credentials
+are used. The debug-only test is not included in a release build.
