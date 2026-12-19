@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:bear_trail/core/native_session_owner.dart';
 import 'package:bear_trail/core/native_session_rotation.dart';
@@ -7,6 +8,8 @@ import 'package:bear_trail/core/native_session_storage.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _SocketClientFactory extends HttpOverrides {}
 
 class _Prefs implements SharedPreferencesAsync {
   _Prefs(this.ignoreWrites);
@@ -334,5 +337,167 @@ void main() {
     expect(fresh.isCurrent(record), isFalse);
     await expectLater(fresh.rotate(record), throwsStateError);
     await fresh.logout();
+  });
+
+  test('HTTPS owner binds issue, restore and rotation to the server deadline', () async {
+    final f = _Fixture();
+    final fixture = await Directory.systemTemp.createTemp('bt-owner-tls-');
+    try {
+      final certificate = '${fixture.path}/cert.pem';
+      final key = '${fixture.path}/key.pem';
+      final result = await Process.run('openssl', [
+        'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+        '-subj', '/CN=127.0.0.1',
+        '-addext', 'subjectAltName=IP:127.0.0.1',
+        '-keyout', key, '-out', certificate,
+      ]);
+      expect(result.exitCode, 0);
+      final server = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        SecurityContext()
+          ..useCertificateChain(certificate)
+          ..usePrivateKey(key),
+      );
+      try {
+        final origin = Uri.parse('https://127.0.0.1:${server.port}');
+        final trust = SecurityContext(withTrustedRoots: false)
+          ..setTrustedCertificates(certificate);
+        final expiry = DateTime.now()
+            .add(const Duration(hours: 1))
+            .millisecondsSinceEpoch;
+        final firstToken = List.filled(64, 'a').join();
+        final successorToken = List.filled(64, 'b').join();
+        final lateToken = List.filled(64, 'c').join();
+        final cachedToken = List.filled(64, 'd').join();
+        String? active = firstToken;
+        final calls = <String>[];
+        server.listen((request) async {
+          await request.drain<void>();
+          final action = request.uri.pathSegments.last;
+          calls.add(action);
+          final authorized = active != null &&
+              request.headers.value(HttpHeaders.authorizationHeader) ==
+                  'Bearer $active';
+          final response = request.response;
+          response.headers.set(
+            HttpHeaders.cacheControlHeader, 'no-store, private',
+          );
+          response.headers.contentType = ContentType.json;
+          if (action == 'logout' && authorized) {
+            active = null;
+            response.statusCode = 204;
+          } else if (!authorized) {
+            response.statusCode = 401;
+            response.write('{"error":"unauthenticated"}');
+          } else if (action == 'identity') {
+            response.write(jsonEncode({
+              'accountId': 'fixture',
+              'platform': 'ios',
+              'expiresAt': expiry,
+            }));
+          } else if (action == 'rotate') {
+            active = successorToken;
+            response.write(jsonEncode({
+              'token': successorToken,
+              'expiresAt': expiry,
+            }));
+          } else {
+            response.statusCode = 404;
+          }
+          await response.close();
+        });
+        NativeSessionOwner makeOwner() => NativeSessionOwner.withHttp(
+          origin: origin,
+          platform: 'ios',
+          storage: f.secure,
+          prefs: f.prefs,
+          createClient: () => _SocketClientFactory().createHttpClient(trust)
+            ..findProxy = (_) => 'DIRECT',
+        );
+        var owner = makeOwner();
+        final initial = await owner.acceptIssued({
+          'token': firstToken,
+          'expiresAt': expiry,
+        });
+        expect(initial.accountId, 'fixture');
+        expect(initial.expiresAt, expiry);
+        // Simulate replacement of the in-process owner after a restart.
+        owner = makeOwner();
+        final restored = (await owner.restore())!;
+        expect(restored.toJson(), initial.toJson());
+        final rotated = await owner.rotate(restored);
+        expect(rotated.token, successorToken);
+        expect(rotated.expiresAt, expiry);
+        expect(owner.isCurrent(restored), isFalse);
+        expect((await owner.logout()).logoutCompleted, isTrue);
+        expect(await makeOwner().restore(), isNull);
+        expect(calls, ['identity', 'identity', 'rotate', 'identity', 'logout']);
+
+        active = lateToken;
+        owner = makeOwner();
+        await expectLater(
+          owner.acceptIssued({'token': lateToken, 'expiresAt': expiry + 1}),
+          throwsA(isA<NativeRotationFailure>()),
+        );
+        expect(owner.current, isNull);
+        expect(f.secure.values, isEmpty);
+        expect(active, isNull);
+        expect(calls.sublist(5), ['identity', 'logout']);
+
+        // A still-valid but altered local deadline cannot be restored.
+        active = cachedToken;
+        final saved = NativeSessionStorage(
+          origin: origin, storage: f.secure, prefs: f.prefs,
+        );
+        await saved.blockRestore();
+        await saved.saveRecord(NativeSessionRecord(
+          token: cachedToken,
+          accountId: 'fixture',
+          expiresAt: expiry + 1,
+        ));
+        await saved.activateRestore();
+        owner = makeOwner();
+        await expectLater(
+          owner.restore(), throwsA(isA<NativeRotationFailure>()),
+        );
+        expect(owner.current, isNull);
+        expect(f.secure.values, isEmpty);
+        expect(active, isNull);
+        expect(calls.sublist(7), ['identity', 'logout']);
+      } finally {
+        await server.close(force: true);
+      }
+    } finally {
+      await fixture.delete(recursive: true);
+    }
+  });
+
+  test('strict verifier rejects a successor with a different deadline', () async {
+    final f = _Fixture();
+    final successor = List.filled(64, 'b').join();
+    final revoked = <String>[];
+    final deadlines = <int>[];
+    final owner = NativeSessionOwner(
+      storage: f.fresh(),
+      verifyAccount: (_) async => throw StateError('legacy verifier unused'),
+      verifyAccountAtDeadline: (token, {required expiresAt}) async {
+        deadlines.add(expiresAt);
+        if (token == successor) throw StateError('deadline mismatch');
+        return f.initial.accountId;
+      },
+      rotateToken: (_, {required expiresAt}) async => successor,
+      revokeToken: (token) async => revoked.add(token),
+      nowMilliseconds: () => f.now,
+    );
+    final first = await owner.acceptVerified(f.initial);
+    await expectLater(
+      owner.rotate(first), throwsA(isA<NativeRotationFailure>()),
+    );
+    expect(deadlines, [f.initial.expiresAt, f.initial.expiresAt]);
+    expect(owner.current, isNull);
+    expect(f.secure.values, isEmpty);
+    expect(revoked, [first.token]);
+    expect(await f.fresh().restoreVerified(f.verify), isNull);
   });
 }

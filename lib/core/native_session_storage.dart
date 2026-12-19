@@ -123,12 +123,18 @@ class NativeSessionStorage {
   /// The verifier must validate the current server session, not decode claims.
   Future<NativeSessionRecord?> restoreVerified(
     Future<String?> Function(String token) verifyAccount,
+  ) => restoreVerifiedRecord((record) => verifyAccount(record.token));
+
+  /// Record-aware verification additionally binds the cached deadline to
+  /// the current server session. Never trust the local deadline alone.
+  Future<NativeSessionRecord?> restoreVerifiedRecord(
+    Future<String?> Function(NativeSessionRecord record) verifyRecord,
   ) async {
     if (await prefs.getString(_marker) != 'active') return null;
     final raw = await storage.read(key: _key);
     final record = _decode(raw);
     if (record == null) return null;
-    if (await verifyAccount(record.token) != record.accountId) return null;
+    if (await verifyRecord(record) != record.accountId) return null;
     if (await prefs.getString(_marker) != 'active' ||
         await storage.read(key: _key) != raw ||
         record.expiresAt <= _now()) {

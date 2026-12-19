@@ -1,4 +1,10 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'native_session_http.dart';
 
 import 'native_session_rotation.dart';
 import 'native_session_storage.dart';
@@ -14,11 +20,46 @@ class NativeSessionOwner {
     required this.verifyAccount,
     required this.rotateToken,
     required this.revokeToken,
+    Future<String?> Function(String token, {required int expiresAt})?
+        verifyAccountAtDeadline,
     int Function()? nowMilliseconds,
-  }) : _now = nowMilliseconds ?? _systemNow;
+  }) : _verifyAccountAtDeadline = verifyAccountAtDeadline,
+       _now = nowMilliseconds ?? _systemNow;
+
+  /// Explicit native composition for an already trusted service origin.
+  /// Both secure storage and all bearer operations use the same origin.
+  /// This does not configure an identity provider or select a live endpoint.
+  factory NativeSessionOwner.withHttp({
+    required Uri origin,
+    required String platform,
+    required FlutterSecureStorage storage,
+    required SharedPreferencesAsync prefs,
+    HttpClient Function()? createClient,
+  }) {
+    if (platform != 'ios' && platform != 'android') {
+      throw ArgumentError('Invalid native session platform');
+    }
+    final http = NativeSessionHttp(origin, createClient: createClient);
+    return NativeSessionOwner(
+      storage: NativeSessionStorage(
+        origin: origin,
+        storage: storage,
+        prefs: prefs,
+      ),
+      verifyAccount: (_) async =>
+          throw StateError('native_session_deadline_required'),
+      verifyAccountAtDeadline: (token, {required expiresAt}) async =>
+          (await http.identity(token, platform: platform, expiresAt: expiresAt))
+              ?.accountId,
+      rotateToken: http.rotate,
+      revokeToken: http.logout,
+    );
+  }
 
   final NativeSessionStorage storage;
   final Future<String?> Function(String token) verifyAccount;
+  final Future<String?> Function(String token, {required int expiresAt})?
+      _verifyAccountAtDeadline;
   final Future<String> Function(String token, {required int expiresAt})
       rotateToken;
   final Future<void> Function(String token) revokeToken;
@@ -67,10 +108,18 @@ class NativeSessionOwner {
     }
   }
 
+  Future<String?> _verifiedAccount(String token, int expiresAt) {
+    final verify = _verifyAccountAtDeadline;
+    return verify == null
+        ? verifyAccount(token)
+        : verify(token, expiresAt: expiresAt);
+  }
+
   Future<void> _verify(NativeSessionRecord record, int generation) async {
     _check(generation);
     if (record.expiresAt <= _now() ||
-        await verifyAccount(record.token) != record.accountId ||
+        await _verifiedAccount(record.token, record.expiresAt) !=
+            record.accountId ||
         record.expiresAt <= _now()) {
       throw StateError('native_session_verification_failed');
     }
@@ -155,7 +204,7 @@ class NativeSessionOwner {
         if (expiresAt <= _now()) {
           throw StateError('native_session_expired');
         }
-        final accountId = await verifyAccount(token);
+        final accountId = await _verifiedAccount(token, expiresAt);
         checkActive();
         if (accountId == null || expiresAt <= _now()) {
           throw StateError('native_session_verification_failed');
@@ -185,9 +234,9 @@ class NativeSessionOwner {
       _check(generation);
       _requireEmpty();
       try {
-        final record = await storage.restoreVerified((token) async {
-          _revocationToken = token;
-          return verifyAccount(token);
+        final record = await storage.restoreVerifiedRecord((record) async {
+          _revocationToken = record.token;
+          return _verifiedAccount(record.token, record.expiresAt);
         });
         _check(generation);
         if (record == null || record.expiresAt <= _now()) {
@@ -230,7 +279,7 @@ class NativeSessionOwner {
         rotateToken: rotateToken,
         verifyAccount: (token) async {
           _check(generation);
-          final id = await verifyAccount(token);
+          final id = await _verifiedAccount(token, handle.expiresAt);
           _check(generation);
           return id;
         },
