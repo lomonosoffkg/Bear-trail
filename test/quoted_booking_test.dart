@@ -74,6 +74,103 @@ void main() {
     expect(calls, 1);
   });
 
+  Future<Map<String, bool>> calendar(QuotedBookingClient client) =>
+      client.getRentalCalendar(
+        carId: 'synthetic-car',
+        startDay: '2028-02-28',
+        endDay: '2028-03-02',
+      );
+
+  BookingJson calendarResult() => {
+    'days': [
+      {'day': '2028-02-28', 'available': true},
+      {'day': '2028-02-29', 'available': false},
+      {'day': '2028-03-01', 'available': true},
+    ],
+  };
+
+  test('calendar refresh reads exact window and handles leap day', () async {
+    var calls = 0;
+    final client = QuotedBookingClient((action, input) async {
+      expect(action, 'getRentalCalendar');
+      expect(input, {
+        'carId': 'synthetic-car',
+        'startDay': '2028-02-28',
+        'endDay': '2028-03-02',
+      });
+      calls++;
+      if (calls == 2) throw StateError('offline');
+      final response = calendarResult();
+      if (calls == 3) response['days'][1]['available'] = true;
+      return response;
+    });
+    final initial = await calendar(client);
+    expect(initial, {
+      '2028-02-28': true,
+      '2028-02-29': false,
+      '2028-03-01': true,
+    });
+    expect(() => initial['2028-02-29'] = true, throwsUnsupportedError);
+    await expectLater(calendar(client), throwsStateError);
+    expect((await calendar(client))['2028-02-29'], isTrue);
+    expect(calls, 3);
+  });
+
+  test('calendar rejects incomplete, reordered and overbroad snapshots', () async {
+    final entries = calendarResult()['days'] as List;
+    for (final response in <BookingJson>[
+      {},
+      {'days': []},
+      {'days': entries.reversed.toList()},
+      {'days': [entries[0], entries[0], entries[2]]},
+      {'days': [entries[0], {'day': '2028-02-29', 'available': 1}, entries[2]]},
+      {'days': [entries[0], {...entries[1], 'owner': 'synthetic'}, entries[2]]},
+      {...calendarResult(), 'owner': 'synthetic'},
+    ]) {
+      final client = QuotedBookingClient((action, input) async => response);
+      await expectLater(calendar(client), throwsStateError);
+    }
+  });
+
+  test('calendar accepts 31 days and rejects invalid windows before network', () async {
+    var calls = 0;
+    final client = QuotedBookingClient((action, input) async {
+      calls++;
+      return {
+        'days': [
+          for (var day = 1; day <= 31; day++)
+            {'day': DateTime.utc(2027, 8, day).toIso8601String().substring(0, 10), 'available': true},
+        ],
+      };
+    });
+    expect(
+      (await client.getRentalCalendar(
+        carId: 'synthetic-car',
+        startDay: '2027-08-01',
+        endDay: '2027-09-01',
+      )).length,
+      31,
+    );
+    for (final endDay in ['2027-08-01', '2027-09-02', '2027-08-32']) {
+      await expectLater(client.getRentalCalendar(
+        carId: 'synthetic-car',
+        startDay: '2027-08-01',
+        endDay: endDay,
+      ), throwsArgumentError);
+    }
+    expect(calls, 1);
+  });
+
+  test('calendar rejects late response after session invalidation', () async {
+    var current = true;
+    final client = QuotedBookingClient((action, input) async {
+      current = false;
+      return calendarResult();
+    });
+    client.bindSession(() => current);
+    await expectLater(calendar(client), throwsStateError);
+  });
+
   test('ordinary and route commands use exact server terms', () async {
     for (final route in [null, 'synthetic-route']) {
       final t = terms(route);

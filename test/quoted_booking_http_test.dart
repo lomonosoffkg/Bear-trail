@@ -115,6 +115,29 @@ void main() {
     expect(client.closed, isTrue);
   });
 
+  test('calendar accepts only the three inventory fields', () async {
+    final client = _Client(_Response([utf8.encode('{"days":[]}')]));
+    final http = transport(client);
+    const range = {
+      'carId': 'sync-car',
+      'startDay': '2027-08-01',
+      'endDay': '2027-09-01',
+    };
+    const action = 'getRentalCalendar';
+    for (final key in ['id', 'actorId', 'platform', 'routeId']) {
+      await expectLater(http.call(action, {...range, key: 'other'}), throwsStateError);
+    }
+    expect(client.calls, 0);
+    expect(await http.call(action, range), {'days': []});
+    expect(jsonDecode(utf8.decode(client.request.bytes)), {
+      'action': action,
+      'input': range,
+    });
+    expect(client.request.followRedirects, isFalse);
+    expect(client.calls, 1);
+    expect(client.closed, isTrue);
+  });
+
   test('exact POST envelope and immutable bearer, no redirects', () async {
     final client = _Client(_Response([utf8.encode('{"status":"pending"}')]));
     final result = await transport(client).call('getReservation', input);
