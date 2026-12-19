@@ -36,3 +36,24 @@ server D1 implementation or production sign-in. Both booking workflows generate
 a new one-day test-only key and certificate in runner temporary storage and
 require the two TLS success markers. No trust override or customer credentials
 are used. The debug-only test is not included in a release build.
+
+### TLS fixture follow-up (2026-12-19)
+
+The second iOS booking attempt at f438f42 reached the test and failed at
+authenticateIssued (line 258, expected true, got false). The store deliberately
+returns a generic error, so the exact underlying exception was not established.
+Dart 3.10.8 uses the Apple SSL trust policy on this platform. The fixture
+previously used a single CA:TRUE self-signed certificate as its server leaf.
+Generate a separate disposable root and CA:FALSE server leaf with IP SAN,
+serverAuth EKU and SHA-256, and trust only the root. Keep PEM inputs as supported
+by the pinned SDK's security_context.cc implementation. Add an unauthenticated
+TLS preflight that must return 401 before any session issuance. A failure now
+distinguishes transport from adoption; the latter reports only the fixture
+request action names and generic store error. Do not disable certificate or
+hostname checks. Require the preflight and existing identity/logout markers.
+
+The previous verbose test output included encoded one-day fixture key material.
+Both booking workflows now filter direct and Xcode-encoded define values before
+console and artifact logging and remove the temporary JSON on step exit.
+No production credential is involved. OpenSSL validates the generated chain.
+The new simulator/emulator results must still be confirmed in CI.

@@ -115,6 +115,7 @@ jobs:
             --dart-define=BEAR_CI_INTEGRATION=true \
             --dart-define=BEAR_API_URL= \
             2>&1 | tee "$RUNNER_TEMP/booking-flow/test.log"
+          trap 'rm -f "$RUNNER_TEMP/quoted-session-tls.json"' EXIT
           python3 tool/generate_native_ci_tls.py "$RUNNER_TEMP/quoted-session-tls.json"
           flutter --verbose test integration_test/quoted_booking_flow_test.dart \
             --device-id "$BT_BOOKING_UDID" \
@@ -122,8 +123,9 @@ jobs:
             --dart-define=BEAR_CI_INTEGRATION=true \
             --dart-define=BEAR_API_URL= \
             --dart-define-from-file="$RUNNER_TEMP/quoted-session-tls.json" \
-            2>&1 | tee "$RUNNER_TEMP/booking-flow/quoted-test.log"
+            2>&1 | python3 tool/generate_native_ci_tls.py --redact "$RUNNER_TEMP/quoted-session-tls.json" | tee "$RUNNER_TEMP/booking-flow/quoted-test.log"
           rm -f "$RUNNER_TEMP/quoted-session-tls.json"
+          grep -Fq 'BT_NATIVE_TLS_PREFLIGHT_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_NATIVE_IDENTITY_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_NATIVE_LOGOUT_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: exact server quote accepted and reserved' "$RUNNER_TEMP/booking-flow/quoted-test.log"

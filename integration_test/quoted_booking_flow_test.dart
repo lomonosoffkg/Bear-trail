@@ -164,12 +164,16 @@ void main() {
     final fixture = Fixture();
     final prefs = SharedPreferencesAsync();
     const storage = FlutterSecureStorage();
+    final authority = base64Decode(
+      const String.fromEnvironment('BEAR_CI_TLS_CA'),
+    );
     final certificate = base64Decode(
       const String.fromEnvironment('BEAR_CI_TLS_CERT'),
     );
     final privateKey = base64Decode(
       const String.fromEnvironment('BEAR_CI_TLS_KEY'),
     );
+    expect(authority, isNotEmpty);
     expect(certificate, isNotEmpty);
     expect(privateKey, isNotEmpty);
     final server = await HttpServer.bindSecure(
@@ -221,12 +225,32 @@ void main() {
     final key = 'bear_native_session_v2_${origin.origin}';
     const legacy = 'bear_api_token_';
     final trust = SecurityContext(withTrustedRoots: false)
-      ..setTrustedCertificatesBytes(certificate);
+      ..setTrustedCertificatesBytes(authority);
     HttpClient createClient() {
       final client = _SocketClientFactory().createHttpClient(trust);
       client.findProxy = (_) => 'DIRECT';
       return client;
     }
+
+    // A direct unauthenticated request isolates TLS/platform failures from
+    // session adoption and secure-storage errors. It must not issue a token.
+    final probe = createClient()
+      ..connectionTimeout = const Duration(seconds: 20);
+    try {
+      final request = await probe.postUrl(
+        origin.replace(path: '/api/client/session/identity'),
+      );
+      request.followRedirects = false;
+      request.contentLength = 0;
+      final response = await request.close();
+      expect(response.statusCode, HttpStatus.unauthorized);
+      await response.drain<void>();
+    } finally {
+      probe.close(force: true);
+    }
+    expect(sessionCalls, ['identity']);
+    sessionCalls.clear();
+    debugPrint('BT_NATIVE_TLS_PREFLIGHT_PASS: $platform');
 
     final owner = NativeSessionOwner.withHttp(
       origin: origin,
@@ -265,6 +289,7 @@ void main() {
         return {'token': record.token, 'expiresAt': record.expiresAt};
       }),
       isTrue,
+      reason: 'Session error: ${store.error}; requests: $sessionCalls',
     );
     expect(store.bookingHistorySession, isNotNull);
     expect(fixture.verifications, 1);
