@@ -272,18 +272,18 @@ void main() {
     sessionCalls.clear();
     debugPrint('BT_NATIVE_TLS_PREFLIGHT_PASS: $platform');
 
-    final owner = NativeSessionOwner.withHttp(
+    NativeSessionOwner makeOwner() => NativeSessionOwner.withHttp(
       origin: origin,
       platform: platform,
       storage: storage,
       prefs: prefs,
       createClient: createClient,
     );
-    final store = TrailStore(
+    TrailStore makeStore(NativeSessionOwner sessionOwner) => TrailStore(
       gateway: fixture,
       prefs: prefs,
       storage: storage,
-      nativeSessionOwner: owner,
+      nativeSessionOwner: sessionOwner,
       nativeLogin: fixture.login,
       quotedBookingFactory: (id, token) => BookingRecoveryJournal.secure(
         client: QuotedBookingClient(fixture.bind(id, token)),
@@ -293,7 +293,9 @@ void main() {
       ),
       bookingHistoryTransportFactory: fixture.bind,
     );
-    addTearDown(store.dispose);
+    var owner = makeOwner();
+    var store = makeStore(owner);
+    addTearDown(() => store.dispose());
     expect(await storage.containsKey(key: legacy), isFalse);
     expect(await storage.containsKey(key: key), isFalse);
     expect(await store.initialize(), isTrue);
@@ -387,6 +389,37 @@ void main() {
     expect(await http.identity(Fixture.token, platform: platform), isNull);
     expect(sessionCalls, ['identity', 'rotate', 'identity', 'identity']);
     debugPrint('BT_NATIVE_ROTATE_TLS_PASS: $platform');
+
+    // Recreate the store and its sole owner before mounting the UI. The
+    // successor must be read back from real platform storage and independently
+    // verified over TLS; neither the retired bearer nor old UI handle is reused.
+    final rotatedHistory = store.bookingHistorySession!;
+    final previousStore = store;
+    previousStore.dispose();
+    owner = makeOwner();
+    store = makeStore(owner);
+    expect(owner.current, isNull);
+    expect(store.user, isNull);
+    expect(await store.initialize(), isTrue);
+    expect(owner.current?.token == Fixture.successorToken, isTrue);
+    expect(owner.current?.accountId, Fixture.account);
+    expect(owner.current?.expiresAt, fixture.expiry);
+    expect(fixture.verifications, 5);
+    expect(sessionCalls, [
+      'identity',
+      'rotate',
+      'identity',
+      'identity',
+      'identity',
+    ]);
+    expect(store.bookingHistorySession, isNotNull);
+    expect(identical(store.bookingHistorySession, rotatedHistory), isFalse);
+    await expectLater(
+      store.loadBookingHistory(rotatedHistory),
+      throwsStateError,
+    );
+    expect(fixture.actions, isEmpty);
+    debugPrint('BT_NATIVE_RESTORE_TLS_PASS: $platform');
     await tester.pumpWidget(app.BearTrail(store: store));
     await tester.pumpAndSettle();
 
@@ -481,6 +514,7 @@ void main() {
       'rotate',
       'identity',
       'identity',
+      'identity',
       'logout',
       'identity',
     ]);
@@ -492,5 +526,34 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     debugPrint('BT_QUOTED_FLOW: logout invalidated open history');
+
+    // Simulate a stale active marker and cached record after server revocation.
+    // Only this disposable synthetic storage namespace is touched. A fresh
+    // owner must reject the cached bearer via TLS and clean up before use.
+    store.dispose();
+    owner = makeOwner();
+    store = makeStore(owner);
+    await storage.write(key: key, value: jsonEncode(saved));
+    await prefs.setString('${key}_restore', 'active');
+    expect(await store.initialize(), isTrue);
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    expect(owner.current, isNull);
+    expect(fixture.verifications, 5);
+    expect(fixture.revocations, 3);
+    expect(sessionCalls, [
+      'identity',
+      'rotate',
+      'identity',
+      'identity',
+      'identity',
+      'logout',
+      'identity',
+      'identity',
+    ]);
+    expect(await storage.containsKey(key: key), isFalse);
+    expect(await storage.containsKey(key: legacy), isFalse);
+    expect(await prefs.getString('${key}_restore'), 'blocked');
+    debugPrint('BT_NATIVE_REVOKED_RESTORE_TLS_PASS: $platform');
   });
 }

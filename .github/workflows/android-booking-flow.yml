@@ -109,6 +109,8 @@ jobs:
           grep -Fq 'BT_NATIVE_IDENTITY_TLS_PASS: android' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_NATIVE_IDENTITY_REJECTION_TLS_PASS: android' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_NATIVE_ROTATE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_RESTORE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_REVOKED_RESTORE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_NATIVE_LOGOUT_TLS_PASS: android' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: exact server quote accepted and reserved' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: lost cancellation reply reconciled read-only' "$bt_evidence/quoted-test.log"
