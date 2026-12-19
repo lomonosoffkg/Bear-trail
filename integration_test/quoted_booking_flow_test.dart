@@ -555,5 +555,51 @@ void main() {
     expect(await storage.containsKey(key: legacy), isFalse);
     expect(await prefs.getString('${key}_restore'), 'blocked');
     debugPrint('BT_NATIVE_REVOKED_RESTORE_TLS_PASS: $platform');
+
+    // A valid server session is not enough to restore a cached record
+    // belonging to a different account. Do not revoke another account's
+    // still-valid credential merely because this cached identity mismatches.
+    final actionsBeforeMismatch = List<String>.of(fixture.actions);
+    final callsBeforeMismatch = List<String>.of(sessionCalls);
+    final mismatchedToken = List.filled(64, 'e').join();
+    fixture.currentToken = mismatchedToken;
+    fixture.active = true;
+    store.dispose();
+    owner = makeOwner();
+    store = makeStore(owner);
+    await storage.write(
+      key: key,
+      value: jsonEncode({
+        ...saved,
+        'token': mismatchedToken,
+        'accountId': 'different-ci-account',
+      }),
+    );
+    await prefs.setString('${key}_restore', 'active');
+    expect(await store.initialize(), isTrue);
+    expect(store.user, isNull);
+    expect(store.bookingHistorySession, isNull);
+    expect(owner.current, isNull);
+    expect(await storage.containsKey(key: key), isFalse);
+    expect(await storage.containsKey(key: legacy), isFalse);
+    expect(await prefs.getString('${key}_restore'), 'blocked');
+    expect(sessionCalls, [...callsBeforeMismatch, 'identity']);
+    expect(fixture.verifications, 6);
+    expect(fixture.revocations, 3);
+    expect(fixture.actions, actionsBeforeMismatch);
+    final stillValid = await http.identity(mismatchedToken, platform: platform);
+    expect(stillValid?.accountId, Fixture.account);
+    // Explicitly clean up the disposable fixture credential, not the cache.
+    await http.logout(mismatchedToken);
+    expect(fixture.active, isFalse);
+    expect(fixture.revocations, 4);
+    expect(fixture.actions, actionsBeforeMismatch);
+    expect(sessionCalls, [
+      ...callsBeforeMismatch,
+      'identity',
+      'identity',
+      'logout',
+    ]);
+    debugPrint('BT_NATIVE_ACCOUNT_MISMATCH_RESTORE_TLS_PASS: $platform');
   });
 }
