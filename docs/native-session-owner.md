@@ -93,3 +93,7 @@ Add three deterministic unit regressions for logout requested while independent 
 ### Shared inventory preflight (2026-12-20)
 
 Before a new quoted rental, TrailStore queries the authenticated getRentalAvailability contract using the selected vehicle and dates. A negative result stops before quote, confirmation or recovery journal writes; a malformed response or transport failure is unknown and blocks submission. The session and route visibility must still be current after the read. A positive result is advisory only, not a hold: the server must still validate quote and reservation atomically. Demo booking and existing reservation recovery remain unchanged. This step does not synchronize the calendar grid itself or configure a production endpoint. Unit, native fixture and ten-process probe changes require fresh CI.
+
+### Selected-date inventory preview (2026-12-20)
+
+Authenticated quoted clients now make a read-only getRentalAvailability request when confirming a calendar selection. Occupied or unknown dates are not accepted; a later conflict at booking clears the selected dates and refreshes the advisory calendar. The final quote still performs a separate fresh inventory check and the server remains authoritative. Guests retain date selection and must authenticate before quoting. Tests assert that the selection does not create a quote, hold or journal entry. The grid still uses the advisory legacy ranges; this is not full calendar synchronization or a deployed service. New CI is required.

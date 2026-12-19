@@ -169,6 +169,37 @@ class TrailStore extends ChangeNotifier {
     return 'rental-$hex';
   }
 
+  /// Read-only selected-date preview. A positive answer is never a hold;
+  /// requestQuotedRental must repeat the authoritative check.
+  Future<bool> checkQuotedAvailability({
+    required String carId,
+    required String startDay,
+    required String endDay,
+    String? routeId,
+  }) => _run(() async {
+    if (!_sessionValid || (routeId != null && !canOpenRoute(routeId))) {
+      throw const TrailError('forbidden');
+    }
+    final journal = _currentQuotedJournal();
+    final session = _quotedSession!;
+    final available = await journal.client.getRentalAvailability(
+      RentalTerms(
+        id: 'availability-preview',
+        carId: carId,
+        startDay: startDay,
+        endDay: endDay,
+        routeId: routeId,
+      ),
+    );
+    if (!_sessionValid || !identical(_quotedSession?.journal, journal) ||
+        _token != session.token || user?['id'] != session.accountId ||
+        user?['role'] != 'client' ||
+        (routeId != null && !canOpenRoute(routeId))) {
+      throw const TrailError('forbidden');
+    }
+    if (!available) throw const TrailError('datesTaken');
+  });
+
   /// Quote and explicit confirmation are serialized with account changes.
   /// Driver and extras are not yet in the authoritative pricing contract.
   Future<BookingJson?> requestQuotedRental({

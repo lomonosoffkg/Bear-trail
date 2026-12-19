@@ -422,6 +422,27 @@ void main() {
     });
   }
 
+  for (final entry in <(BookingJson, bool, String?)>[
+    ({'available': true}, true, null),
+    ({'available': false}, false, 'datesTaken'),
+    ({'available': 'true'}, false, 'networkError'),
+  ]) {
+    test('selected-date preview: ${entry.$2}/${entry.$3}', () async {
+      final f = _Fixture()..inventoryResult = entry.$1;
+      final store = await f.login();
+      addTearDown(store.dispose);
+      expect(await store.checkQuotedAvailability(
+        carId: '1',
+        startDay: '2027-02-20',
+        endDay: '2027-02-21',
+      ), entry.$2);
+      expect(store.error, entry.$3);
+      expect(f.actions, ['getRentalAvailability']);
+      expect(f.pending, isNull);
+      expect(await store.logout(), isTrue);
+    });
+  }
+
   test('expiry during journal persistence prevents a reservation', () async {
     final f = _Fixture();
     final store = await f.login();

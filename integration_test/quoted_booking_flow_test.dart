@@ -440,11 +440,19 @@ void main() {
     );
     await helpers.openFirstCar(tester, store);
     await helpers.chooseDates(tester, store, start, end);
+    await helpers.waitUntil(tester, () => !store.busy);
+    expect(fixture.actions, ['getRentalAvailability']);
+    expect(fixture.quote, isNull);
+    expect(fixture.reservation, isNull);
     final book = find.widgetWithText(FilledButton, store.t('book'));
     await helpers.scrollToVehicleControl(tester, book);
     await tester.tap(book);
     await tester.pumpAndSettle();
-    expect(fixture.actions, ['getRentalAvailability', 'quoteRental']);
+    expect(fixture.actions, [
+      'getRentalAvailability', // Date selection, read-only.
+      'getRentalAvailability', // Fresh preflight before quote.
+      'quoteRental',
+    ]);
     expect(fixture.quote!['startDay'], start);
     expect(fixture.quote!['endDay'], end);
     expect(fixture.reservation, isNull);
@@ -452,6 +460,7 @@ void main() {
     await tester.tap(find.byKey(const Key('quoted-server-confirm')));
     await tester.pumpAndSettle();
     expect(fixture.actions, [
+      'getRentalAvailability',
       'getRentalAvailability',
       'quoteRental',
       'reserveRental',

@@ -433,15 +433,30 @@ class _VehicleViewState extends State<VehicleView> {
                         children: [
                           OutlinedButton.icon(
                             icon: const Icon(Icons.calendar_month),
-                            onPressed: () async {
+                            onPressed: s.busy ? null : () async {
                               final chosen = await showDialog<DateTimeRange>(
                                 context: context,
                                 builder: (_) =>
                                     _Calendar(store: s, ranges: ranges),
                               );
-                              if (chosen != null && mounted) {
-                                setState(() => dates = chosen);
+                              if (chosen == null || !mounted) return;
+                              // Guests can select dates, but authenticated
+                              // quoted clients must verify shared inventory.
+                              if (s.quotedRecoveryAvailable) {
+                                setState(() => dates = null);
+                                final available = await s.checkQuotedAvailability(
+                                  carId: widget.id,
+                                  startDay: TrailEngine.dateKey(chosen.start),
+                                  endDay: TrailEngine.dateKey(chosen.end),
+                                  routeId: routeId,
+                                );
+                                if (!context.mounted) return;
+                                if (!available) {
+                                  notice(context, t(s.error ?? 'networkError'));
+                                  return;
+                                }
                               }
+                              setState(() => dates = chosen);
                             },
                             label: Text(
                               range == null
@@ -545,6 +560,12 @@ class _VehicleViewState extends State<VehicleView> {
                               if (result == null) {
                                 if (s.error != null) {
                                   notice(context, t(s.error!));
+                                }
+                                if (s.error == 'datesTaken') {
+                                  setState(() {
+                                    dates = null;
+                                    availability = s.availability(widget.id);
+                                  });
                                 }
                                 return;
                               }
