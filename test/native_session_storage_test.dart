@@ -254,6 +254,50 @@ void main() {
     expect(await f.fresh().restoreVerified(f.verify), isNull);
   });
 
+  for (final outcome in ['matching', 'foreign', 'unavailable']) {
+    test('logout racing cached identity verification: $outcome', () async {
+      final f = _Fixture();
+      await f.commit();
+      final entered = Completer<void>();
+      final reply = Completer<String?>();
+      final revoked = <String>[];
+      final owner = NativeSessionOwner(
+        storage: f.fresh(),
+        verifyAccount: (token) {
+          expect(token, f.initial.token);
+          entered.complete();
+          return reply.future;
+        },
+        rotateToken: (_, {required expiresAt}) async =>
+            throw StateError('unused'),
+        revokeToken: (token) async => revoked.add(token),
+        nowMilliseconds: () => f.now,
+      );
+      final restoring = owner.restore();
+      final rejected = expectLater(
+        restoring,
+        throwsA(isA<NativeRotationFailure>()),
+      );
+      await entered.future;
+      final logout = owner.logout();
+      expect(owner.current, isNull);
+      if (outcome == 'unavailable') {
+        reply.completeError(StateError('offline'));
+      } else {
+        reply.complete(outcome == 'matching' ? 'fixture' : 'other');
+      }
+      await rejected;
+      final cleanup = await logout;
+      expect(cleanup.restoreBlocked && cleanup.recordDeleted, isTrue);
+      expect(owner.current, isNull);
+      expect(revoked, outcome == 'matching' ? [f.initial.token] : <String>[]);
+      expect(f.secure.values, isEmpty);
+      expect(f.prefs.values.values.single, 'blocked');
+      expect(await f.fresh().restoreVerified(f.verify), isNull);
+      expect(f.verifies, 0);
+    });
+  }
+
   test('owner logout wins over in-flight rotation', () async {
     final f = _Fixture();
     final entered = Completer<void>();
