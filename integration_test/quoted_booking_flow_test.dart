@@ -49,6 +49,7 @@ class Fixture implements Gateway {
     expect(email, 'quoted@example.invalid');
     expect(password, 'synthetic-fixture');
     expect(register, isFalse);
+    currentToken = token;
     active = true;
     return NativeSessionRecord(
       token: token,
@@ -195,6 +196,7 @@ void main() {
     });
     final platform = Platform.isIOS ? 'ios' : 'android';
     final sessionCalls = <String>[];
+    var wrongIdentityPlatform = false;
     server.listen((request) async {
       await request.drain<void>();
       final response = request.response;
@@ -216,7 +218,9 @@ void main() {
         response.write(
           jsonEncode({
             'accountId': id,
-            'platform': platform,
+            'platform': wrongIdentityPlatform
+                ? (platform == 'ios' ? 'android' : 'ios')
+                : platform,
             'expiresAt': fixture.expiry,
           }),
         );
@@ -295,6 +299,46 @@ void main() {
     expect(await store.initialize(), isTrue);
     expect(store.user, isNull);
     expect(store.demo, isFalse);
+
+    // The HTTPS server must independently confirm both the platform and
+    // exact deadline before the issued token can activate secure storage.
+    // Each negative case has a distinct synthetic server session.
+    final http = NativeSessionHttp(origin, createClient: createClient);
+    for (final mismatch in ['platform', 'deadline']) {
+      final rejectedToken = List.filled(
+        64,
+        mismatch == 'platform' ? 'c' : 'd',
+      ).join();
+      fixture.currentToken = rejectedToken;
+      fixture.active = true;
+      wrongIdentityPlatform = mismatch == 'platform';
+      expect(
+        await store.authenticateIssued(() async {
+          return {
+            'token': rejectedToken,
+            'expiresAt': fixture.expiry + (mismatch == 'deadline' ? 1 : 0),
+          };
+        }),
+        isFalse,
+      );
+      wrongIdentityPlatform = false;
+      expect(store.user, isNull);
+      expect(store.bookingHistorySession, isNull);
+      expect(owner.current, isNull);
+      expect(fixture.active, isFalse);
+      expect(await storage.containsKey(key: key), isFalse);
+      expect(await storage.containsKey(key: legacy), isFalse);
+      expect(await prefs.getString('${key}_restore'), 'blocked');
+      expect(sessionCalls, ['identity', 'logout']);
+      expect(await http.identity(rejectedToken, platform: platform), isNull);
+      expect(sessionCalls, ['identity', 'logout', 'identity']);
+      expect(fixture.actions, isEmpty);
+      sessionCalls.clear();
+    }
+    expect(fixture.verifications, 2);
+    expect(fixture.revocations, 2);
+    debugPrint('BT_NATIVE_IDENTITY_REJECTION_TLS_PASS: $platform');
+
     expect(
       await store.authenticateIssued(() async {
         final record = await fixture.login(
@@ -308,7 +352,7 @@ void main() {
       reason: 'Session error: ${store.error}; requests: $sessionCalls',
     );
     expect(store.bookingHistorySession, isNotNull);
-    expect(fixture.verifications, 1);
+    expect(fixture.verifications, 3);
     expect(sessionCalls, ['identity']);
     debugPrint('BT_NATIVE_IDENTITY_TLS_PASS: $platform');
     expect(owner.current?.accountId, Fixture.account);
@@ -327,7 +371,7 @@ void main() {
     expect(owner.current?.expiresAt, fixture.expiry);
     expect(owner.current?.token == Fixture.successorToken, isTrue);
     expect(fixture.rotations, 1);
-    expect(fixture.verifications, 2);
+    expect(fixture.verifications, 4);
     expect(store.bookingHistorySession, isNotNull);
     expect(identical(store.bookingHistorySession, originalHistory), isFalse);
     await expectLater(
@@ -340,7 +384,6 @@ void main() {
     expect(saved['token'] == Fixture.successorToken, isTrue);
     expect(saved['expiresAt'], fixture.expiry);
     expect(await prefs.getString('${key}_restore'), 'active');
-    final http = NativeSessionHttp(origin, createClient: createClient);
     expect(await http.identity(Fixture.token, platform: platform), isNull);
     expect(sessionCalls, ['identity', 'rotate', 'identity', 'identity']);
     debugPrint('BT_NATIVE_ROTATE_TLS_PASS: $platform');
@@ -428,7 +471,7 @@ void main() {
     expect(find.textContaining('31500.75 KGS'), findsNothing);
     await expectLater(store.loadBookingHistory(priorSession), throwsStateError);
     expect(owner.current, isNull);
-    expect(fixture.revocations, 1);
+    expect(fixture.revocations, 3);
     expect(
       await http.identity(Fixture.successorToken, platform: platform),
       isNull,
