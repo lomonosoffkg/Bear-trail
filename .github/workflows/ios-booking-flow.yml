@@ -132,6 +132,7 @@ jobs:
           grep -Fq 'BT_NATIVE_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_NATIVE_REVOKED_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_NATIVE_ACCOUNT_MISMATCH_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_UNVERIFIED_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_NATIVE_LOGOUT_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: exact server quote accepted and reserved' "$RUNNER_TEMP/booking-flow/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: lost cancellation reply reconciled read-only' "$RUNNER_TEMP/booking-flow/quoted-test.log"

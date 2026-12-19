@@ -197,6 +197,7 @@ void main() {
     final platform = Platform.isIOS ? 'ios' : 'android';
     final sessionCalls = <String>[];
     var wrongIdentityPlatform = false;
+    var identityUnavailable = false;
     server.listen((request) async {
       await request.drain<void>();
       final response = request.response;
@@ -213,6 +214,9 @@ void main() {
       if (!authorized) {
         response.statusCode = HttpStatus.unauthorized;
         response.write('{"error":"unauthenticated"}');
+      } else if (action == 'identity' && identityUnavailable) {
+        response.statusCode = HttpStatus.serviceUnavailable;
+        response.write('{"error":"unavailable"}');
       } else if (action == 'identity') {
         final id = await fixture.verify(fixture.currentToken);
         response.write(
@@ -601,5 +605,58 @@ void main() {
       'logout',
     ]);
     debugPrint('BT_NATIVE_ACCOUNT_MISMATCH_RESTORE_TLS_PASS: $platform');
+
+    // A rejected cached deadline or a transient identity outage must also
+    // fail closed without revoking the unverified cached bearer.
+    for (final failure in ['deadline', 'unavailable']) {
+      final cachedToken = List.filled(
+        64,
+        failure == 'deadline' ? 'f' : '1',
+      ).join();
+      final callsBefore = List<String>.of(sessionCalls);
+      final revocationsBefore = fixture.revocations;
+      fixture.currentToken = cachedToken;
+      fixture.active = true;
+      identityUnavailable = failure == 'unavailable';
+      store.dispose();
+      owner = makeOwner();
+      store = makeStore(owner);
+      await storage.write(
+        key: key,
+        value: jsonEncode({
+          ...saved,
+          'token': cachedToken,
+          'expiresAt': fixture.expiry + (failure == 'deadline' ? 1 : 0),
+        }),
+      );
+      await prefs.setString('${key}_restore', 'active');
+      expect(await store.initialize(), isFalse);
+      expect(store.error, 'networkError');
+      expect(store.user, isNull);
+      expect(store.bookingHistorySession, isNull);
+      expect(owner.current, isNull);
+      expect(await storage.containsKey(key: key), isFalse);
+      expect(await storage.containsKey(key: legacy), isFalse);
+      expect(await prefs.getString('${key}_restore'), 'blocked');
+      expect(sessionCalls, [...callsBefore, 'identity']);
+      expect(fixture.revocations, revocationsBefore);
+      expect(fixture.actions, actionsBeforeMismatch);
+
+      identityUnavailable = false;
+      // A retry loads only the guest catalog; the rejected cache is gone.
+      expect(await store.initialize(), isTrue);
+      expect(store.user, isNull);
+      expect(store.bookingHistorySession, isNull);
+      expect(sessionCalls, [...callsBefore, 'identity']);
+      final verified = await http.identity(cachedToken, platform: platform);
+      expect(verified?.accountId, Fixture.account);
+      expect(verified?.expiresAt, fixture.expiry);
+      await http.logout(cachedToken);
+      expect(fixture.active, isFalse);
+      expect(fixture.revocations, revocationsBefore + 1);
+      expect(fixture.actions, actionsBeforeMismatch);
+      expect(sessionCalls, [...callsBefore, 'identity', 'identity', 'logout']);
+    }
+    debugPrint('BT_NATIVE_UNVERIFIED_RESTORE_TLS_PASS: $platform');
   });
 }
