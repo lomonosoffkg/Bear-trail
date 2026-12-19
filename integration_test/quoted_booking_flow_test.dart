@@ -106,6 +106,10 @@ class Fixture implements Gateway {
     expect(active, isTrue);
     actions.add(action);
     switch (action) {
+      case 'getRentalAvailability':
+        expect(input.keys, unorderedEquals(['carId', 'startDay', 'endDay']));
+        expect(input['carId'], '1');
+        return {'available': reservation == null};
       case 'quoteRental':
         expect(input['carId'], '1');
         expect(input.containsKey('routeId'), isFalse);
@@ -440,14 +444,19 @@ void main() {
     await helpers.scrollToVehicleControl(tester, book);
     await tester.tap(book);
     await tester.pumpAndSettle();
-    expect(fixture.actions, ['quoteRental']);
+    expect(fixture.actions, ['getRentalAvailability', 'quoteRental']);
     expect(fixture.quote!['startDay'], start);
     expect(fixture.quote!['endDay'], end);
     expect(fixture.reservation, isNull);
     expect(find.text('31500.75 KGS'), findsOneWidget);
     await tester.tap(find.byKey(const Key('quoted-server-confirm')));
     await tester.pumpAndSettle();
-    expect(fixture.actions, ['quoteRental', 'reserveRental', 'getReservation']);
+    expect(fixture.actions, [
+      'getRentalAvailability',
+      'quoteRental',
+      'reserveRental',
+      'getReservation',
+    ]);
     expect(fixture.reservation!['status'], 'pending');
     expect(find.text(store.t('booked')), findsOneWidget);
     await tester.tap(find.text(store.t('quoteResultSeen')));

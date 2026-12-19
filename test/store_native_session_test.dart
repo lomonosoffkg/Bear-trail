@@ -68,6 +68,7 @@ class _Fixture implements Gateway {
   final revoked = <String>[];
   final history = Completer<Json>();
   final actions = <String>[];
+  BookingJson inventoryResult = {'available': true};
   String? pending;
   int now = 1000;
   int reads = 0;
@@ -137,6 +138,14 @@ class _Fixture implements Gateway {
         environment: 'fixture',
         client: QuotedBookingClient((action, input) async {
           actions.add(action);
+          if (action == 'getRentalAvailability') {
+            expect(input, {
+              'carId': '1',
+              'startDay': '2027-02-20',
+              'endDay': '2027-02-21',
+            });
+            return inventoryResult;
+          }
           return {
             'id': input['id'],
             'currency': 'KGS',
@@ -384,6 +393,35 @@ void main() {
     expect(f.secure.values, isEmpty);
   });
 
+  for (final entry in <(BookingJson, String)>[
+    ({'available': false}, 'datesTaken'),
+    ({'available': 'true'}, 'networkError'),
+  ]) {
+    test('inventory ${entry.$2} blocks quote and reservation', () async {
+      final f = _Fixture()..inventoryResult = entry.$1;
+      final store = await f.login();
+      addTearDown(store.dispose);
+      var confirmations = 0;
+      final result = await store.requestQuotedRental(
+        carId: '1',
+        startDay: '2027-02-20',
+        endDay: '2027-02-21',
+        mode: 'self',
+        extras: const [],
+        confirm: (_) async {
+          confirmations++;
+          return true;
+        },
+      );
+      expect(result, isNull);
+      expect(store.error, entry.$2);
+      expect(f.actions, ['getRentalAvailability']);
+      expect(f.pending, isNull);
+      expect(confirmations, 0);
+      expect(await store.logout(), isTrue);
+    });
+  }
+
   test('expiry during journal persistence prevents a reservation', () async {
     final f = _Fixture();
     final store = await f.login();
@@ -398,7 +436,7 @@ void main() {
     );
     expect(result, isNull);
     expect(f.now, f.record.expiresAt);
-    expect(f.actions, ['quoteRental']);
+    expect(f.actions, ['getRentalAvailability', 'quoteRental']);
     expect(f.pending, isNull);
     expect(store.bookingHistorySession, isNull);
     expect(f.owner.current, isNull);

@@ -127,6 +127,13 @@ class _ColdBooking {
 
   Future<BookingJson> send(String action, BookingJson input) async {
     actions.add(action);
+    if (action == 'getRentalAvailability') {
+      _require(phase == 'interrupt-booking' && actions.length == 1, 'inventory');
+      _require(input.length == 3 && input['carId'] == '1', 'inventory_car');
+      _require(input['startDay'] == _start && input['endDay'] == _end, 'dates');
+      _require(await prefs.getString(_receipt) == null, 'duplicate_booking');
+      return {'available': true};
+    }
     final id = input['id'];
     if (id is! String || id.isEmpty) throw StateError('missing_booking_id');
     if (phase == 'recover-booking') {
@@ -147,7 +154,7 @@ class _ColdBooking {
     _require(input['startDay'] == _start && input['endDay'] == _end, 'dates');
     _require(await prefs.getString(_receipt) == null, 'duplicate_booking');
     if (action == 'quoteRental') {
-      _require(actions.length == 1, 'duplicate_quote');
+      _require(actions.length == 2, 'duplicate_quote');
       quotedId = id;
       return {
         'id': id,
@@ -158,7 +165,7 @@ class _ColdBooking {
         'expiresAt': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300,
       };
     }
-    _require(action == 'reserveRental' && actions.length == 2, 'write_once');
+    _require(action == 'reserveRental' && actions.length == 3, 'write_once');
     _require(id == quotedId, 'changed_booking_id');
     _require(input['acceptedTotalMinor'] == _total, 'accepted_total');
     _require(input['acceptedCurrency'] == 'KGS', 'accepted_currency');

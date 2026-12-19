@@ -191,7 +191,8 @@ class TrailStore extends ChangeNotifier {
       final journal = _currentQuotedJournal();
       final session = _quotedSession!;
       void ensureAllowed() {
-        if (_token != session.token || user?['id'] != session.accountId ||
+        if (!_sessionValid || !identical(_quotedSession?.journal, journal) ||
+            _token != session.token || user?['id'] != session.accountId ||
             user?['role'] != 'client' ||
             (routeId != null && !canOpenRoute(routeId))) {
           throw const TrailError('forbidden');
@@ -202,10 +203,16 @@ class TrailStore extends ChangeNotifier {
         throw const TrailError('quoteRecoveryRequired');
       }
       ensureAllowed();
-      final quote = await journal.client.quote(RentalTerms(
+      final terms = RentalTerms(
         id: _newRentalId(), carId: carId, startDay: startDay,
         endDay: endDay, routeId: routeId,
-      ));
+      );
+      // The calendar is advisory. Read shared inventory before showing a
+      // quote, but keep the server's reservation decision authoritative.
+      final available = await journal.client.getRentalAvailability(terms);
+      ensureAllowed();
+      if (!available) throw const TrailError('datesTaken');
+      final quote = await journal.client.quote(terms);
       ensureAllowed();
       if (!await confirm(quote)) return;
       ensureAllowed();

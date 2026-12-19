@@ -71,6 +71,14 @@ Future<({
   final actions = <String>[];
   final client = QuotedBookingClient((action, input) async {
     actions.add(action);
+    if (action == 'getRentalAvailability') {
+      expect(input, {
+        'carId': terms.carId,
+        'startDay': terms.startDay,
+        'endDay': terms.endDay,
+      });
+      return {'available': true};
+    }
     if (action == (routeId == null ? 'quoteRental' : 'quoteRouteRental')) {
       onQuote?.call();
       return {
@@ -195,7 +203,7 @@ void main() {
       expect(result, isNull);
       expect(f.store.error, 'forbidden');
       expect(f.records, isEmpty);
-      expect(f.actions, phase == 'inspection' ? <String>[] : ['quoteRouteRental']);
+      expect(f.actions, phase == 'inspection' ? <String>[] : ['getRentalAvailability', 'quoteRouteRental']);
       expect(confirmations, phase == 'inspection' || phase == 'quote' ? 0 : 1);
       expect(writes, phase == 'write' ? 1 : 0);
     });
