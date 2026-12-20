@@ -25,6 +25,8 @@ import 'booking_flow_test.dart' as helpers;
 // certificate. Booking state is synthetic and remains in this test process.
 class _SocketClientFactory extends HttpOverrides {}
 
+// Server callbacks can run during a guarded widget pump. Keep the same
+// matchers without checking the unrelated widget-test async scope.
 class Fixture implements Gateway {
   static const account = 'quoted-ci-account';
   static final token = List.filled(64, 'a').join();
@@ -47,9 +49,9 @@ class Fixture implements Gateway {
     required String password,
     required bool register,
   }) async {
-    expect(email, 'quoted@example.invalid');
-    expect(password, 'synthetic-fixture');
-    expect(register, isFalse);
+    expectSync(email, 'quoted@example.invalid');
+    expectSync(password, 'synthetic-fixture');
+    expectSync(register, isFalse);
     currentToken = token;
     active = true;
     return NativeSessionRecord(
@@ -65,8 +67,8 @@ class Fixture implements Gateway {
   }
 
   Future<void> revoke(String session) async {
-    expect(active, isTrue);
-    expect(session, currentToken);
+    expectSync(active, isTrue);
+    expectSync(session, currentToken);
     revocations++;
     active = false;
   }
@@ -95,16 +97,19 @@ class Fixture implements Gateway {
   }
 
   Future<BookingJson> send(String action, BookingJson input) async {
-    expect(active, isTrue);
+    expectSync(active, isTrue);
     actions.add(action);
     switch (action) {
       case 'getRentalCalendar':
-        expect(input.keys, unorderedEquals(['carId', 'startDay', 'endDay']));
-        expect(input['carId'], '1');
+        expectSync(
+          input.keys,
+          unorderedEquals(['carId', 'startDay', 'endDay']),
+        );
+        expectSync(input['carId'], '1');
         final first = TrailEngine.parseDay(input['startDay'] as String);
         final last = TrailEngine.parseDay(input['endDay'] as String);
-        expect(first.day, 1);
-        expect(last, DateTime.utc(first.year, first.month + 1));
+        expectSync(first.day, 1);
+        expectSync(last, DateTime.utc(first.year, first.month + 1));
         final days = <BookingJson>[];
         var day = first;
         while (day.isBefore(last)) {
@@ -114,13 +119,16 @@ class Fixture implements Gateway {
         }
         return {'days': days};
       case 'getRentalAvailability':
-        expect(input.keys, unorderedEquals(['carId', 'startDay', 'endDay']));
-        expect(input['carId'], '1');
+        expectSync(
+          input.keys,
+          unorderedEquals(['carId', 'startDay', 'endDay']),
+        );
+        expectSync(input['carId'], '1');
         return {'available': reservation == null};
       case 'quoteRental':
-        expect(input['carId'], '1');
-        expect(input.containsKey('routeId'), isFalse);
-        expect(reservation, isNull);
+        expectSync(input['carId'], '1');
+        expectSync(input.containsKey('routeId'), isFalse);
+        expectSync(reservation, isNull);
         quote = Map<String, dynamic>.of(input);
         return {
           'id': input['id'],
@@ -131,12 +139,12 @@ class Fixture implements Gateway {
           'expiresAt': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300,
         };
       case 'reserveRental':
-        expect(input, {
+        expectSync(input, {
           ...quote!,
           'acceptedTotalMinor': total,
           'acceptedCurrency': 'KGS',
         });
-        expect(reservation, isNull);
+        expectSync(reservation, isNull);
         reservation = {
           ...quote!,
           'routeId': null,
@@ -149,17 +157,17 @@ class Fixture implements Gateway {
         };
         return {'accepted': true};
       case 'listReservations':
-        expect(input, {'cursor': null});
+        expectSync(input, {'cursor': null});
         return {
           'rows': [Map<String, dynamic>.of(reservation!)],
           'nextCursor': null,
         };
       case 'getReservation':
-        expect(input, {'id': reservation!['id']});
+        expectSync(input, {'id': reservation!['id']});
         return Map<String, dynamic>.of(reservation!);
       case 'cancelReservation':
-        expect(input, {'id': reservation!['id']});
-        expect(reservation!['status'], 'pending');
+        expectSync(input, {'id': reservation!['id']});
+        expectSync(reservation!['status'], 'pending');
         reservation!['status'] = 'cancelled';
         reservation!['cancelledAt'] = DateTime.now().millisecondsSinceEpoch;
         throw StateError('synthetic_lost_cancel_reply');
@@ -229,7 +237,7 @@ void main() {
         }
         try {
           final envelope = jsonDecode(body) as Map<String, dynamic>;
-          expect(envelope.keys, unorderedEquals(['action', 'input']));
+          expectSync(envelope.keys, unorderedEquals(['action', 'input']));
           final result = await fixture.send(
             envelope['action'] as String,
             envelope['input'] as BookingJson,
@@ -244,7 +252,12 @@ void main() {
             return;
           }
           bookingErrors.add(error);
-          debugPrint('BT_NATIVE_BOOKING_FIXTURE_ERROR: ${error.runtimeType}');
+          final guardConflict = error is FlutterError &&
+              error.toString().contains('Guarded function conflict');
+          debugPrint(
+            'BT_NATIVE_BOOKING_FIXTURE_ERROR: ${error.runtimeType}; '
+            'guardConflict=$guardConflict',
+          );
           response.statusCode = HttpStatus.internalServerError;
           response.write('{"error":"fixture_failure"}');
         }
@@ -336,8 +349,8 @@ void main() {
       createClient: createClient,
     );
     BookingTransport bindBooking(String id, String token) {
-      expect(id, Fixture.account);
-      expect(token, fixture.currentToken);
+      expectSync(id, Fixture.account);
+      expectSync(token, fixture.currentToken);
       return QuotedBookingHttp(
         origin.replace(path: '/api/booking'),
         token,
