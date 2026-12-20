@@ -114,6 +114,8 @@ jobs:
           grep -Fq 'BT_NATIVE_ACCOUNT_MISMATCH_RESTORE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_NATIVE_UNVERIFIED_RESTORE_TLS_PASS: android' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_NATIVE_LOGOUT_TLS_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_SHARED_CALENDAR_PASS: android' "$bt_evidence/quoted-test.log"
+          grep -Fq 'BT_NATIVE_BOOKING_WIRE_PASS: android' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: exact server quote accepted and reserved' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: lost cancellation reply reconciled read-only' "$bt_evidence/quoted-test.log"
           grep -Fq 'BT_QUOTED_FLOW: logout invalidated open history' "$bt_evidence/quoted-test.log"

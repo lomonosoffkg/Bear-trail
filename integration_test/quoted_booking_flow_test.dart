@@ -8,6 +8,7 @@ import 'package:bear_trail/core/native_session_http.dart';
 import 'package:bear_trail/core/native_session_owner.dart';
 import 'package:bear_trail/core/native_session_rotation.dart';
 import 'package:bear_trail/core/quoted_booking.dart';
+import 'package:bear_trail/core/quoted_booking_http.dart';
 import 'package:bear_trail/core/store.dart';
 import 'package:bear_trail/features/profile.dart';
 import 'package:bear_trail/main.dart' as app;
@@ -20,8 +21,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'booking_flow_test.dart' as helpers;
 
-// Booking remains an in-process synthetic fixture. Identity, rotation and
-// logout use real TLS on the device loopback with a disposable certificate.
+// Identity and booking use real TLS on the device loopback with a disposable
+// certificate. Booking state is synthetic and remains in this test process.
 class _SocketClientFactory extends HttpOverrides {}
 
 class Fixture implements Gateway {
@@ -91,15 +92,6 @@ class Fixture implements Gateway {
       default:
         fail('Unexpected legacy gateway action: $action');
     }
-  }
-
-  BookingTransport bind(String id, String session) {
-    expect(id, account);
-    expect(session, currentToken);
-    return (action, input) {
-      expect(active && session == currentToken, isTrue);
-      return send(action, input);
-    };
   }
 
   Future<BookingJson> send(String action, BookingJson input) async {
@@ -217,7 +209,47 @@ void main() {
     final sessionCalls = <String>[];
     var wrongIdentityPlatform = false;
     var identityUnavailable = false;
+    final bookingErrors = <Object>[];
+    var lostCancelReplies = 0;
     server.listen((request) async {
+      if (request.uri.path == '/api/booking') {
+        final response = request.response;
+        response.headers.set('cache-control', 'no-store, private');
+        response.headers.contentType = ContentType.json;
+        final body = await utf8.decoder.bind(request).join();
+        if (request.method != 'POST' ||
+            request.headers.contentType?.mimeType != 'application/json' ||
+            request.headers.value(HttpHeaders.authorizationHeader) !=
+                'Bearer ${fixture.currentToken}' ||
+            !fixture.active) {
+          response.statusCode = HttpStatus.unauthorized;
+          response.write('{"error":"unauthenticated"}');
+          await response.close();
+          return;
+        }
+        try {
+          final envelope = jsonDecode(body) as Map<String, dynamic>;
+          expect(envelope.keys, unorderedEquals(['action', 'input']));
+          final result = await fixture.send(
+            envelope['action'] as String,
+            envelope['input'] as BookingJson,
+          );
+          response.write(jsonEncode(result));
+        } catch (error) {
+          if (error is StateError &&
+              error.message == 'synthetic_lost_cancel_reply') {
+            lostCancelReplies++;
+            final socket = await response.detachSocket(writeHeaders: false);
+            socket.destroy();
+            return;
+          }
+          bookingErrors.add(error);
+          response.statusCode = HttpStatus.internalServerError;
+          response.write('{"error":"fixture_failure"}');
+        }
+        await response.close();
+        return;
+      }
       await request.drain<void>();
       final response = request.response;
       response.headers.set('cache-control', 'no-store, private');
@@ -302,6 +334,16 @@ void main() {
       prefs: prefs,
       createClient: createClient,
     );
+    BookingTransport bindBooking(String id, String token) {
+      expect(id, Fixture.account);
+      expect(token, fixture.currentToken);
+      return QuotedBookingHttp(
+        origin.replace(path: '/api/booking'),
+        token,
+        createClient: createClient,
+      ).call;
+    }
+
     TrailStore makeStore(NativeSessionOwner sessionOwner) => TrailStore(
       gateway: fixture,
       prefs: prefs,
@@ -309,12 +351,12 @@ void main() {
       nativeSessionOwner: sessionOwner,
       nativeLogin: fixture.login,
       quotedBookingFactory: (id, token) => BookingRecoveryJournal.secure(
-        client: QuotedBookingClient(fixture.bind(id, token)),
+        client: QuotedBookingClient(bindBooking(id, token)),
         accountId: id,
         environment: 'isolated-native-ci',
         storage: storage,
       ),
-      bookingHistoryTransportFactory: fixture.bind,
+      bookingHistoryTransportFactory: bindBooking,
     );
     var owner = makeOwner();
     var store = makeStore(owner);
@@ -443,6 +485,20 @@ void main() {
     );
     expect(fixture.actions, isEmpty);
     debugPrint('BT_NATIVE_RESTORE_TLS_PASS: $platform');
+    final retiredBooking = QuotedBookingHttp(
+      origin.replace(path: '/api/booking'),
+      Fixture.token,
+      createClient: createClient,
+    );
+    await expectLater(
+      retiredBooking.call('getRentalCalendar', {
+        'carId': '1',
+        'startDay': '2027-04-01',
+        'endDay': '2027-05-01',
+      }),
+      throwsStateError,
+    );
+    expect(fixture.actions, isEmpty);
     await tester.pumpWidget(app.BearTrail(store: store));
     await tester.pumpAndSettle();
 
@@ -547,6 +603,9 @@ void main() {
     );
     expect(find.textContaining(store.t('cancelled')), findsOneWidget);
     expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
+    expect(lostCancelReplies, 1);
+    expect(bookingErrors, isEmpty);
+    debugPrint('BT_NATIVE_BOOKING_WIRE_PASS: $platform');
     debugPrint('BT_QUOTED_FLOW: lost cancellation reply reconciled read-only');
 
     final priorSession = store.bookingHistorySession!;
@@ -706,6 +765,7 @@ void main() {
       expect(fixture.actions, actionsBeforeMismatch);
       expect(sessionCalls, [...callsBefore, 'identity', 'identity', 'logout']);
     }
+    expect(bookingErrors, isEmpty);
     debugPrint('BT_NATIVE_UNVERIFIED_RESTORE_TLS_PASS: $platform');
   });
 }
