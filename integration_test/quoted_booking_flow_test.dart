@@ -252,7 +252,8 @@ void main() {
             return;
           }
           bookingErrors.add(error);
-          final guardConflict = error is FlutterError &&
+          final guardConflict =
+              error is FlutterError &&
               error.toString().contains('Guarded function conflict');
           debugPrint(
             'BT_NATIVE_BOOKING_FIXTURE_ERROR: ${error.runtimeType}; '
