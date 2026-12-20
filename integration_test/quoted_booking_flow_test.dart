@@ -244,6 +244,7 @@ void main() {
             return;
           }
           bookingErrors.add(error);
+          debugPrint('BT_NATIVE_BOOKING_FIXTURE_ERROR: ${error.runtimeType}');
           response.statusCode = HttpStatus.internalServerError;
           response.write('{"error":"fixture_failure"}');
         }
@@ -499,6 +500,29 @@ void main() {
       throwsStateError,
     );
     expect(fixture.actions, isEmpty);
+    // Verify the successor bearer can read a complete calendar over the
+    // same HTTPS transport before testing asynchronous calendar rendering.
+    final probeToday = DateTime.now().toUtc().add(const Duration(hours: 6));
+    final probeMonth = DateTime.utc(probeToday.year, probeToday.month + 1);
+    final probeEnd = DateTime.utc(probeMonth.year, probeMonth.month + 1);
+    final calendarProbe = QuotedBookingClient(
+      bindBooking(Fixture.account, Fixture.successorToken),
+    );
+    final probeDays = await calendarProbe.getRentalCalendar(
+      carId: '1',
+      startDay: TrailEngine.dateKey(probeMonth),
+      endDay: TrailEngine.dateKey(probeEnd),
+    );
+    expect(probeDays.length, probeEnd.difference(probeMonth).inDays);
+    expect(probeDays[TrailEngine.dateKey(probeMonth)], isTrue);
+    expect(
+      probeDays[TrailEngine.dateKey(probeMonth.add(const Duration(days: 7)))],
+      isFalse,
+    );
+    expect(bookingErrors, isEmpty);
+    expect(fixture.actions, ['getRentalCalendar']);
+    fixture.actions.clear();
+    debugPrint('BT_NATIVE_BOOKING_CALENDAR_PREFLIGHT_PASS: $platform');
     await tester.pumpWidget(app.BearTrail(store: store));
     await tester.pumpAndSettle();
 

@@ -250,7 +250,25 @@ Future<void> chooseDates(
   final dates = find.text(store.t('dates'));
   await scrollToVehicleControl(tester, dates);
   await tester.tap(dates);
-  await tester.pumpAndSettle();
+  await tester.pump();
+  final dialog = find.byType(AlertDialog);
+  final loading = find.descendant(
+    of: dialog,
+    matching: find.byType(LinearProgressIndicator),
+  );
+  final unavailable = find.descendant(
+    of: dialog,
+    matching: find.text("${store.t('networkError')} · ${store.t('retry')}"),
+  );
+  Future<void> waitForCalendar() async {
+    await waitUntil(
+      tester,
+      () => dialog.evaluate().isNotEmpty && loading.evaluate().isEmpty,
+    );
+    expect(unavailable, findsNothing, reason: 'Calendar RPC failed');
+  }
+
+  await waitForCalendar();
   Finder freeDay(String day) => find.byWidgetPredicate(
     (widget) => widget is Semantics && widget.properties.label == day,
   );
@@ -262,14 +280,19 @@ Future<void> chooseDates(
         matching: find.byIcon(Icons.chevron_right),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await waitForCalendar();
   }
   if (blockedDay != null) {
     final label = '$blockedDay · ${store.t('taken')}';
     final occupied = find.byWidgetPredicate(
       (widget) => widget is Semantics && widget.properties.label == label,
     );
-    expect(occupied, findsOneWidget);
+    expect(
+      occupied,
+      findsOneWidget,
+      reason: 'Expected occupied date $blockedDay after calendar RPC',
+    );
     final tap = find.descendant(of: occupied, matching: find.byType(InkWell));
     expect(tap, findsOneWidget);
     expect(tester.widget<InkWell>(tap).onTap, isNull);
