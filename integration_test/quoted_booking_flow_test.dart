@@ -457,7 +457,13 @@ void main() {
     final blockedDay = TrailEngine.dateKey(
       DateTime.utc(today.year, today.month + 1, 8),
     );
-    await helpers.chooseDates(tester, store, start, end, blockedDay: blockedDay);
+    await helpers.chooseDates(
+      tester,
+      store,
+      start,
+      end,
+      blockedDay: blockedDay,
+    );
     await helpers.waitUntil(tester, () => !store.busy);
     final calendarActions = fixture.actions
         .takeWhile((a) => a == 'getRentalCalendar')
