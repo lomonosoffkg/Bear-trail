@@ -113,13 +113,14 @@ class Fixture implements Gateway {
         final last = TrailEngine.parseDay(input['endDay'] as String);
         expect(first.day, 1);
         expect(last, DateTime.utc(first.year, first.month + 1));
-        return {
-          'days': [
-            for (var day = first; day.isBefore(last);
-                day = day.add(const Duration(days: 1)))
-              {'day': TrailEngine.dateKey(day), 'available': day.day != 8},
-          ],
-        };
+        final days = <BookingJson>[];
+        var day = first;
+        while (day.isBefore(last)) {
+          final dateKey = TrailEngine.dateKey(day);
+          days.add({'day': dateKey, 'available': day.day != 8});
+          day = day.add(const Duration(days: 1));
+        }
+        return {'days': days};
       case 'getRentalAvailability':
         expect(input.keys, unorderedEquals(['carId', 'startDay', 'endDay']));
         expect(input['carId'], '1');
@@ -453,12 +454,14 @@ void main() {
       DateTime.utc(today.year, today.month + 1, 13),
     );
     await helpers.openFirstCar(tester, store);
-    await helpers.chooseDates(tester, store, start, end,
-      blockedDay: TrailEngine.dateKey(DateTime.utc(today.year, today.month + 1, 8)),
+    final blockedDay = TrailEngine.dateKey(
+      DateTime.utc(today.year, today.month + 1, 8),
     );
+    await helpers.chooseDates(tester, store, start, end, blockedDay: blockedDay);
     await helpers.waitUntil(tester, () => !store.busy);
     final calendarActions = fixture.actions
-        .takeWhile((a) => a == 'getRentalCalendar').toList();
+        .takeWhile((a) => a == 'getRentalCalendar')
+        .toList();
     expect(calendarActions, isNotEmpty);
     expect(fixture.actions, [...calendarActions, 'getRentalAvailability']);
     debugPrint('BT_NATIVE_SHARED_CALENDAR_PASS: $platform');

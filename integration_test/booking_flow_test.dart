@@ -265,9 +265,9 @@ Future<void> chooseDates(
     await tester.pumpAndSettle();
   }
   if (blockedDay != null) {
+    final label = '$blockedDay · ${store.t('taken')}';
     final occupied = find.byWidgetPredicate(
-      (widget) => widget is Semantics &&
-          widget.properties.label == "$blockedDay · ${store.t('taken')}",
+      (widget) => widget is Semantics && widget.properties.label == label,
     );
     expect(occupied, findsOneWidget);
     final tap = find.descendant(of: occupied, matching: find.byType(InkWell));

@@ -463,7 +463,7 @@ class _VehicleViewState extends State<VehicleView> {
                                   calendarSession: calendarSession,
                                 ),
                               );
-                              if (chosen == null || !mounted) return;
+                              if (chosen == null || !mounted || !context.mounted) return;
                               // Guests can select dates, but authenticated
                               // quoted clients must verify shared inventory.
                               if (sharedCalendar || s.quotedRecoveryAvailable) {

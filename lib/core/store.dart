@@ -173,7 +173,9 @@ class TrailStore extends ChangeNotifier {
   /// the store; a logout, rotation, account change or disposal invalidates it.
   Object? beginQuotedCalendar({String? routeId}) {
     if (!_sessionValid || !quotedRecoveryAvailable ||
-        (routeId != null && !canOpenRoute(routeId))) return null;
+        (routeId != null && !canOpenRoute(routeId))) {
+      return null;
+    }
     _currentQuotedJournal();
     return _quotedSession!.epoch;
   }
