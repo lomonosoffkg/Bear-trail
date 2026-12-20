@@ -570,7 +570,11 @@ void main() {
     final book = find.widgetWithText(FilledButton, store.t('book'));
     await helpers.scrollToVehicleControl(tester, book);
     await tester.tap(book);
-    await tester.pumpAndSettle();
+    // Network I/O may be pending even when no Flutter frame is scheduled.
+    await helpers.waitUntil(
+      tester,
+      () => find.byKey(const Key('quoted-server-confirm')).evaluate().isNotEmpty,
+    );
     expect(fixture.actions, [
       ...calendarActions,
       'getRentalAvailability', // Date selection, read-only.
@@ -582,7 +586,10 @@ void main() {
     expect(fixture.reservation, isNull);
     expect(find.text('31500.75 KGS'), findsOneWidget);
     await tester.tap(find.byKey(const Key('quoted-server-confirm')));
-    await tester.pumpAndSettle();
+    await helpers.waitUntil(
+      tester,
+      () => find.text(store.t('booked')).evaluate().isNotEmpty,
+    );
     expect(fixture.actions, [
       ...calendarActions,
       'getRentalAvailability',
@@ -624,16 +631,32 @@ void main() {
 
     await tapHistory('history-load');
     final id = fixture.reservation!['id'];
+    await helpers.waitUntil(
+      tester,
+      () => find.byKey(Key('history-select-$id')).evaluate().isNotEmpty,
+    );
     expect(find.textContaining('31500.75 KGS'), findsOneWidget);
     await tapHistory('history-select-$id');
     expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
     await tapHistory('history-inspect');
+    await helpers.waitUntil(
+      tester,
+      () => find.byKey(const Key('history-confirm-cancel')).evaluate().isNotEmpty,
+    );
     expect(fixture.actions.last, 'getReservation');
     await tapHistory('history-confirm-cancel');
+    await helpers.waitUntil(
+      tester,
+      () => find.text(store.t('historyCheckAgain')).evaluate().isNotEmpty,
+    );
     expect(fixture.reservation!['status'], 'cancelled');
     expect(find.text(store.t('historyCheckAgain')), findsOneWidget);
     expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
     await tapHistory('history-inspect');
+    await helpers.waitUntil(
+      tester,
+      () => find.textContaining(store.t('cancelled')).evaluate().isNotEmpty,
+    );
     expect(fixture.actions.last, 'getReservation');
     expect(
       fixture.actions.where((a) => a == 'cancelReservation'),
