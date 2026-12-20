@@ -114,10 +114,7 @@ void main() {
       if (phase == 'cancel') {
         final id = row['id'] as String;
         await tapHistory(tester, 'history-select-$id');
-        expect(
-          find.byKey(const Key('history-confirm-cancel')),
-          findsNothing,
-        );
+        expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
         await tapHistory(tester, 'history-inspect');
         final confirm = find.byKey(const Key('history-confirm-cancel'));
         await helpers.waitUntil(tester, () => confirm.evaluate().isNotEmpty);
@@ -125,10 +122,7 @@ void main() {
         final cancelled = find.textContaining(
           '300.00 KGS · ${store.t('cancelled')}',
         );
-        await helpers.waitUntil(
-          tester,
-          () => cancelled.evaluate().isNotEmpty,
-        );
+        await helpers.waitUntil(tester, () => cancelled.evaluate().isNotEmpty);
         final after = (await historyRows(store)).single;
         expect(after['id'], id);
         expect(after['status'], 'cancelled');
@@ -169,11 +163,7 @@ void main() {
   });
 }
 
-Future<void> navigate(
-  WidgetTester tester,
-  TrailStore store,
-  String tab,
-) async {
+Future<void> navigate(WidgetTester tester, TrailStore store, String tab) async {
   await tester.tap(
     find.descendant(
       of: find.byType(NavigationBar),
@@ -189,10 +179,7 @@ Future<void> login(WidgetTester tester, TrailStore store) async {
   await tester.tap(find.widgetWithText(FilledButton, store.t('login')));
   await tester.pumpAndSettle();
   final dialog = find.byType(AlertDialog);
-  final fields = find.descendant(
-    of: dialog,
-    matching: find.byType(TextField),
-  );
+  final fields = find.descendant(of: dialog, matching: find.byType(TextField));
   expect(fields, findsNWidgets(2));
   await tester.enterText(fields.at(0), SharedD1Fixture.email);
   await tester.enterText(fields.at(1), SharedD1Fixture.password);
