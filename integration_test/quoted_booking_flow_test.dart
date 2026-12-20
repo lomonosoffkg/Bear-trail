@@ -571,10 +571,8 @@ void main() {
     await helpers.scrollToVehicleControl(tester, book);
     await tester.tap(book);
     // Network I/O may be pending even when no Flutter frame is scheduled.
-    await helpers.waitUntil(
-      tester,
-      () => find.byKey(const Key('quoted-server-confirm')).evaluate().isNotEmpty,
-    );
+    final serverConfirm = find.byKey(const Key('quoted-server-confirm'));
+    await helpers.waitUntil(tester, () => serverConfirm.evaluate().isNotEmpty);
     expect(fixture.actions, [
       ...calendarActions,
       'getRentalAvailability', // Date selection, read-only.
@@ -639,10 +637,8 @@ void main() {
     await tapHistory('history-select-$id');
     expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
     await tapHistory('history-inspect');
-    await helpers.waitUntil(
-      tester,
-      () => find.byKey(const Key('history-confirm-cancel')).evaluate().isNotEmpty,
-    );
+    final cancelConfirm = find.byKey(const Key('history-confirm-cancel'));
+    await helpers.waitUntil(tester, () => cancelConfirm.evaluate().isNotEmpty);
     expect(fixture.actions.last, 'getReservation');
     await tapHistory('history-confirm-cancel');
     await helpers.waitUntil(
