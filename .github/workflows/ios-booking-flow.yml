@@ -5,6 +5,8 @@ on:
     paths:
       - 'integration_test/**'
       - 'tool/cold_session_probe.dart'
+      - 'tool/shared_d1_device_runner.py'
+      - 'tool/shared_d1_driver.dart'
       - 'lib/**'
       - 'ios/**'
       - 'assets/**'
@@ -74,6 +76,16 @@ jobs:
           fi
       - run: flutter analyze --no-pub integration_test
       - run: flutter analyze --no-pub tool/cold_session_probe.dart
+      - name: Compile isolated shared D1 UI phases (ios)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/ios-flutter-runner'
+        timeout-minutes: 20
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          python3 tool/shared_d1_device_runner.py --prepare-platform ios "$RUNNER_TEMP/shared-d1-ios-preflight"
+          git diff --exit-code -- pubspec.yaml pubspec.lock
       - name: Boot an available iPhone simulator
         timeout-minutes: 15
         shell: bash

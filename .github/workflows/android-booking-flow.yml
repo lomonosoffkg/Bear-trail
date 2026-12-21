@@ -9,6 +9,8 @@ on:
       - 'assets/**'
       - 'pubspec.*'
       - 'tool/cold_session_probe.dart'
+      - 'tool/shared_d1_device_runner.py'
+      - 'tool/shared_d1_driver.dart'
       - '.github/workflows/android-booking-flow.yml'
   workflow_dispatch:
 
@@ -52,6 +54,16 @@ jobs:
       - run: flutter analyze --no-pub tool/shared_d1_driver.dart
       - run: python3 tool/shared_d1_device_runner.py --self-test
       - run: flutter analyze --no-pub tool/cold_session_probe.dart
+      - name: Compile isolated shared D1 UI phases (android)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/ios-flutter-runner'
+        timeout-minutes: 20
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          python3 tool/shared_d1_device_runner.py --prepare-platform android "$RUNNER_TEMP/shared-d1-android-preflight"
+          git diff --exit-code -- pubspec.yaml pubspec.lock
       - name: Enable KVM in the disposable runner
         shell: bash
         run: |

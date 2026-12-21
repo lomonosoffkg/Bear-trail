@@ -93,7 +93,18 @@ def prepared_binary(directory, platform, phase):
         'app-debug.apk' if platform == 'android' else 'Runner.app')
 
 
-def read_prepared(directory, head):
+def preparation_phases(platform_only=None):
+    require(platform_only in (None, 'android', 'ios'), 'invalid preparation platform')
+    return tuple(item for item in PHASES if platform_only is None or item[0] == platform_only)
+
+
+def preparation_kind(platform_only=None):
+    return ('beartrail-prebuilt-ui-v1' if platform_only is None else
+            f'beartrail-prebuilt-ui-preflight-v1-{platform_only}')
+
+
+def read_prepared(directory, head, platform_only=None):
+    phases = preparation_phases(platform_only)
     require(directory.is_absolute() and directory.is_dir()
             and not directory.is_symlink()
             and directory.stat().st_mode & 0o077 == 0, 'unsafe prepared directory')
@@ -103,16 +114,16 @@ def read_prepared(directory, head):
             and info.st_mode & 0o077 == 0 and 0 < info.st_size <= 4096,
             'unsafe preparation record')
     plan = json.loads(plan_path.read_bytes())
-    require(plan.get('fixture') == 'beartrail-prebuilt-ui-v1'
+    require(plan.get('fixture') == preparation_kind(platform_only)
             and plan.get('head') == head, 'prepared source HEAD mismatch')
     nonces = plan.get('nonces')
     require(isinstance(nonces, dict)
-            and set(nonces) == {f'{p}-{s}' for p, s in PHASES}
+            and set(nonces) == {f'{p}-{s}' for p, s in phases}
             and all(isinstance(n, str) and re.fullmatch(r'[0-9a-f]{32}', n)
                     for n in nonces.values())
-            and len(set(nonces.values())) == len(PHASES),
+            and len(set(nonces.values())) == len(phases),
             'invalid preparation nonces')
-    for platform, phase in PHASES:
+    for platform, phase in phases:
         binary = prepared_binary(directory, platform, phase)
         require(not binary.parent.is_symlink() and not binary.is_symlink()
                 and (binary.is_file() if platform == 'android' else binary.is_dir()),
@@ -120,17 +131,19 @@ def read_prepared(directory, head):
     return nonces
 
 
-def prepare(directory):
+def prepare(directory, platform_only=None):
+    phases = preparation_phases(platform_only)
     # Compile before starting the server fixture. Its short-lived sessions must
     # not spend their authenticated window waiting for SDK/Gradle/Xcode builds.
-    require(sys.platform == 'darwin'
-            and os.environ.get('BT_SHARED_D1_DISPOSABLE') == '1',
-            'preparation requires a disposable dual-platform Mac host')
+    require(os.environ.get('BT_SHARED_D1_DISPOSABLE') == '1'
+            and (sys.platform == 'darwin' or
+                 (sys.platform.startswith('linux') and platform_only == 'android')),
+            'preparation requires a disposable compatible host')
     require(directory.is_absolute(), 'absolute new preparation directory required')
     head = source_head()
     directory.mkdir(mode=0o700, exist_ok=False)
     nonces = {}
-    for platform, phase in PHASES:
+    for platform, phase in phases:
         nonce = secrets.token_hex(16)
         nonces[f'{platform}-{phase}'] = nonce
         target = prepared_binary(directory, platform, phase)
@@ -143,8 +156,12 @@ def prepare(directory):
         print(f'BT_SHARED_D1_PREPARE_BEGIN: {platform} {phase}', flush=True)
         # Do not expose private tool output or turn a build failure into a pass.
         with tempfile.TemporaryFile() as log:
-            subprocess.run(command + defines(phase, nonce), cwd=ROOT, stdout=log,
-                           stderr=subprocess.STDOUT, timeout=1800, check=True)
+            result = subprocess.run(command + defines(phase, nonce), cwd=ROOT, stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=1800, check=False)
+            if result.returncode != 0:
+                print(f'BT_SHARED_D1_PREPARE_BUILD_FAIL: {platform} {phase} exit={result.returncode}',
+                      file=sys.stderr, flush=True)
+                raise RuntimeError('phase build failed')
         if android:
             shutil.copy2(ROOT / 'build/app/outputs/flutter-apk/app-debug.apk', target)
         else:
@@ -154,9 +171,12 @@ def prepare(directory):
     require(source_head() == head, 'source changed during preparation')
     fd = os.open(directory / 'prepared.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as target:
-        json.dump(dict(fixture='beartrail-prebuilt-ui-v1', head=head, nonces=nonces), target)
-    read_prepared(directory, head)
-    print('BT_SHARED_D1_PREBUILT_PREPARE_PASS: three debug variants; no device UI')
+        json.dump(dict(fixture=preparation_kind(platform_only), head=head, nonces=nonces), target)
+    read_prepared(directory, head, platform_only)
+    if platform_only is None:
+        print('BT_SHARED_D1_PREBUILT_PREPARE_PASS: three debug variants; no device UI')
+    else:
+        print(f'BT_SHARED_D1_PLATFORM_PREPARE_PASS: {platform_only} {len(phases)} debug variants; no device UI')
 
 
 def execute(platform, phase, manifest):
@@ -313,6 +333,17 @@ def self_test():
             except RuntimeError:
                 continue
             raise AssertionError('invalid preparation accepted')
+        partial = dict(plan, fixture=preparation_kind('android'),
+                       nonces={k: v for k, v in nonces.items() if k.startswith('android-')})
+        write_plan(partial)
+        require(read_prepared(directory, head, 'android') == partial['nonces'],
+                'valid Android preflight rejected')
+        for target in (None, 'ios'):
+            try:
+                read_prepared(directory, head, target)
+            except RuntimeError:
+                continue
+            raise AssertionError('partial preparation accepted for wrong scope')
         write_plan(plan)
         plan_path.chmod(0o644)
         try:
@@ -338,6 +369,8 @@ if __name__ == '__main__':
             self_test()
         elif len(sys.argv) == 3 and sys.argv[1] == '--prepare':
             prepare(Path(sys.argv[2]))
+        elif len(sys.argv) == 4 and sys.argv[1] == '--prepare-platform':
+            prepare(Path(sys.argv[3]), sys.argv[2])
         else:
             require(len(sys.argv) == 4, 'expected platform phase manifest')
             execute(sys.argv[1], sys.argv[2], Path(sys.argv[3]))

@@ -60,8 +60,13 @@ endpoint or certificate bypass is supported.
 
 The host self-test (`python3 tool/shared_d1_device_runner.py --self-test`)
 checks marker parsing and rejects invalid preparation records (wrong HEAD,
-duplicate nonce, unsafe file mode, missing binary). It does not build an app. This adapter still needs a real dual-device
-execution; hosted Mac Android emulator support is not assumed.
+duplicate nonce, unsafe file mode, missing binary). It does not build an app. The existing Android and iOS booking jobs additionally
+run `--prepare-platform android` or `--prepare-platform ios` with a fresh private
+output directory to compile the actual phase entrypoint on the corresponding
+host. These platform-only records cannot authorize the full three-phase runner;
+`BT_SHARED_D1_PLATFORM_PREPARE_PASS` is compilation evidence only. No fixture,
+app installation, or customer data is involved. A real dual-device execution
+is still required; hosted Mac Android emulator support is not assumed.
 
 The fixture must start with no bookings and the phases must remain within the
 same Bishkek calendar month. The UI selects the 10th to 13th of the following
