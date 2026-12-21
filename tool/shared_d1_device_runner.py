@@ -19,9 +19,13 @@ IOS = 'kg.beartrail.bearTrail'
 PHASES = (('android', 'create'), ('ios', 'cancel'), ('android', 'verify'))
 
 
+class GuardError(RuntimeError):
+    """A fixed, non-secret diagnostic from a failed adapter guard."""
+
+
 def require(condition, message):
     if not condition:
-        raise RuntimeError(message)
+        raise GuardError(message)
 
 
 def read_manifest(path, platform):
@@ -83,8 +87,18 @@ def defines(phase, nonce):
 def source_head():
     head = output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'])
     require(re.fullmatch(r'[0-9a-f]{40}', head), 'cannot verify source HEAD')
-    require(run(['git', '-C', str(ROOT), 'diff', '--quiet', 'HEAD', '--'],
-                check=False).returncode == 0, 'tracked source is not clean')
+    diff = run(['git', '-C', str(ROOT), 'diff', '--quiet', 'HEAD', '--'], check=False)
+    if diff.returncode != 0:
+        # Only disclose fixed source paths, never diff contents or arbitrary filenames.
+        candidates = ('ios/Runner.xcodeproj/project.pbxproj', 'ios/Runner/Info.plist',
+                      'pubspec.yaml', 'pubspec.lock')
+        for candidate in candidates:
+            changed = run(['git', '-C', str(ROOT), 'diff', '--quiet', 'HEAD', '--', candidate],
+                          check=False)
+            if changed.returncode == 1:
+                print(f'BT_SHARED_D1_TRACKED_CHANGE: {candidate}', file=sys.stderr, flush=True)
+        print(f'BT_SHARED_D1_SOURCE_DIFF_EXIT: {diff.returncode}', file=sys.stderr, flush=True)
+        raise GuardError('tracked source is not clean')
     return head
 
 
@@ -140,7 +154,9 @@ def prepare(directory, platform_only=None):
                  (sys.platform.startswith('linux') and platform_only == 'android')),
             'preparation requires a disposable compatible host')
     require(directory.is_absolute(), 'absolute new preparation directory required')
+    print('BT_SHARED_D1_PREPARE_CHECKOUT_BEGIN', flush=True)
     head = source_head()
+    print('BT_SHARED_D1_PREPARE_CHECKOUT_PASS', flush=True)
     directory.mkdir(mode=0o700, exist_ok=False)
     nonces = {}
     for platform, phase in phases:
@@ -374,7 +390,11 @@ if __name__ == '__main__':
         else:
             require(len(sys.argv) == 4, 'expected platform phase manifest')
             execute(sys.argv[1], sys.argv[2], Path(sys.argv[3]))
-    except Exception:
-        # Never print traceback, command arguments, file contents or drive logs.
-        print('BT_SHARED_D1_DEVICE_ADAPTER_FAIL: local phase failed', file=sys.stderr)
+    except GuardError as error:
+        # All guard messages are fixed strings written in this module.
+        print(f'BT_SHARED_D1_DEVICE_ADAPTER_FAIL: {error}', file=sys.stderr)
+        sys.exit(1)
+    except Exception as error:
+        # Never print exception contents, traceback, arguments, or drive logs.
+        print(f'BT_SHARED_D1_DEVICE_ADAPTER_FAIL: {type(error).__name__}', file=sys.stderr)
         sys.exit(1)
