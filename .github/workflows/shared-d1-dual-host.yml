@@ -68,8 +68,10 @@ jobs:
           echo 'BT_SHARED_D1_DUAL_HOST_PASS: Android API 35 and iOS simultaneously responsive; no app or server'
           BASH
           bash -n "$RUNNER_TEMP/bt-dual-probe.sh"
+      # SDK installation and AVD creation took over seven minutes in run 50800802831.
+      # Give the action its full 600-second boot window without increasing the job cap.
       - name: Boot Android while the same iPhone simulator remains available
-        timeout-minutes: 15
+        timeout-minutes: 21
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
