@@ -1,0 +1,283 @@
+name: iOS booking flow
+
+on:
+  pull_request:
+    paths:
+      - 'integration_test/**'
+      - 'tool/cold_session_probe.dart'
+      - 'tool/shared_d1_device_runner.py'
+      - 'tool/shared_d1_driver.dart'
+      - 'lib/**'
+      - 'ios/**'
+      - 'assets/**'
+      - 'pubspec.*'
+      - '.github/workflows/ios-booking-flow.yml'
+      - '.github/patches/flutter-3.38.9-ios-log-ready.patch'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-booking-flow-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  booking:
+    # The macOS 15 Intel queue repeatedly timed out before a runner started.
+    runs-on: macos-26-intel
+    timeout-minutes: 95
+    steps:
+      - name: Record iOS simulator environment
+        run: |
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          # This job patches only its disposable Flutter SDK. Never cache it.
+          cache: false
+      - name: Backport upstream Flutter iOS log readiness fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${FLUTTER_ROOT:?Flutter action did not set FLUTTER_ROOT}"
+          source="$sdk/packages/flutter_tools/lib/src/ios/simulators.dart"
+          # flutter/flutter#181771, fixed by #193142 (c3ed85ef987759ee54a6bce275490cde2a238dc1).
+          # Adapted only to the older 3.38.9 source layout; no app changes.
+          test "$(git hash-object "$source")" = "3de57fe78fa83e7fadc8a6d891a787f55227d386"
+          patch="$GITHUB_WORKSPACE/.github/patches/flutter-3.38.9-ios-log-ready.patch"
+          git -C "$sdk" apply --check "$patch"
+          git -C "$sdk" apply "$patch"
+          git -C "$sdk" diff --check -- packages/flutter_tools/lib/src/ios/simulators.dart
+          # Flutter 3.38.9 shared.sh keys its tool snapshot on SDK HEAD, not
+          # source changes. Move the stock snapshot aside to force recompilation.
+          mkdir -p "$RUNNER_TEMP/flutter-stock-tool"
+          for file in flutter_tools.snapshot flutter_tools.stamp; do
+            if [ -f "$sdk/bin/cache/$file" ]; then
+              mv "$sdk/bin/cache/$file" "$RUNNER_TEMP/flutter-stock-tool/$file"
+            fi
+          done
+          flutter --version
+          test -s "$sdk/bin/cache/flutter_tools.snapshot"
+          test -s "$sdk/bin/cache/flutter_tools.stamp"
+          echo "BT_FLUTTER_IOS_LOG_READY_BACKPORT_APPLIED"
+      - run: flutter pub get --enforce-lockfile
+      - name: Check integration test formatting and show diff on failure
+        shell: bash
+        run: |
+          if ! dart format --set-exit-if-changed integration_test; then
+            git diff -- integration_test
+            exit 1
+          fi
+      - run: flutter analyze --no-pub integration_test
+      - run: flutter analyze --no-pub tool/cold_session_probe.dart
+      - name: Compile isolated shared D1 UI phases (ios)
+        id: shared_d1_preflight
+        # Preserve independent native test evidence even when preflight fails.
+        # The mandatory gate below still makes the job fail.
+        continue-on-error: true
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/ios-flutter-runner'
+        timeout-minutes: 20
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          python3 tool/shared_d1_device_runner.py --prepare-platform ios "$RUNNER_TEMP/shared-d1-ios-preflight"
+          git diff --exit-code -- pubspec.yaml pubspec.lock
+      - name: Boot an available iPhone simulator
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/booking-flow"
+          xcodebuild -version | tee "$RUNNER_TEMP/booking-flow/xcode.txt"
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/booking-flow/devices.json"
+          python3 - <<'PY' > "$RUNNER_TEMP/booking-flow/selected-device.txt"
+          import json, os, re
+          from pathlib import Path
+          devices = json.loads((Path(os.environ['RUNNER_TEMP']) / 'booking-flow/devices.json').read_text())['devices']
+          candidates = []
+          for runtime, entries in devices.items():
+              if '.iOS-' not in runtime:
+                  continue
+              version = tuple(map(int, re.findall(r'\d+', runtime.split('.iOS-')[1])))
+              for device in entries:
+                  if device.get('isAvailable') and device['name'].startswith('iPhone'):
+                      candidates.append((version, device['name'], device['udid'], device['state']))
+          if not candidates:
+              raise SystemExit('No available iPhone simulator runtime is installed')
+          version, name, udid, state = max(candidates)
+          print(udid + '|' + state)
+          PY
+          IFS='|' read -r bt_booking_udid bt_booking_state < "$RUNNER_TEMP/booking-flow/selected-device.txt"
+          printf 'BT_BOOKING_UDID=%s\n' "$bt_booking_udid" >> "$GITHUB_ENV"
+          if [ "$bt_booking_state" != 'Booted' ]; then
+            xcrun simctl boot "$bt_booking_udid"
+          fi
+          xcrun simctl bootstatus "$bt_booking_udid" -b 2>&1 | tee "$RUNNER_TEMP/booking-flow/boot.log"
+      - name: Exercise prebuilt iOS device handoff without a server
+        id: shared_d1_handoff
+        if: steps.shared_d1_preflight.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 16
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+          BT_SHARED_D1_PREPARED_DIR: ${{ runner.temp }}/shared-d1-ios-preflight
+        run: |
+          set -euo pipefail
+          BT_SHARED_D1_IOS_UDID="$BT_BOOKING_UDID" python3 tool/shared_d1_device_runner.py --probe-platform ios
+      - name: Book, cancel and rebook using the real demo app
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Flutter 3.38.9 --timeout does not control test suite loading (12m).
+          # Use the supported ignore flag; the 30-minute step and 60-minute
+          # job limits still bound runtime. Keep all assertions unchanged.
+          # The installed Runner stayed alive on a blank launch screen after Xcode
+          # completed. Trace the Flutter launch/VM-service handshake before Dart UI.
+          flutter --verbose test integration_test/booking_flow_test.dart \
+            --device-id "$BT_BOOKING_UDID" \
+            --no-pub --reporter expanded --ignore-timeouts \
+            --dart-define=BEAR_CI_INTEGRATION=true \
+            --dart-define=BEAR_API_URL= \
+            2>&1 | tee "$RUNNER_TEMP/booking-flow/test.log"
+          trap 'rm -f "$RUNNER_TEMP/quoted-session-tls.json"' EXIT
+          python3 tool/generate_native_ci_tls.py "$RUNNER_TEMP/quoted-session-tls.json"
+          flutter --verbose test integration_test/quoted_booking_flow_test.dart \
+            --device-id "$BT_BOOKING_UDID" \
+            --no-pub --reporter expanded --ignore-timeouts \
+            --dart-define=BEAR_CI_INTEGRATION=true \
+            --dart-define=BEAR_API_URL= \
+            --dart-define-from-file="$RUNNER_TEMP/quoted-session-tls.json" \
+            2>&1 | python3 tool/generate_native_ci_tls.py --redact "$RUNNER_TEMP/quoted-session-tls.json" | tee "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          rm -f "$RUNNER_TEMP/quoted-session-tls.json"
+          grep -Fq 'BT_NATIVE_TLS_PREFLIGHT_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_IDENTITY_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_IDENTITY_REJECTION_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_ROTATE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_REVOKED_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_ACCOUNT_MISMATCH_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_UNVERIFIED_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_LOGOUT_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_SHARED_CALENDAR_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_BOOKING_WIRE_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_QUOTED_FLOW: exact server quote accepted and reserved' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_QUOTED_FLOW: lost cancellation reply reconciled read-only' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_QUOTED_FLOW: logout invalidated open history' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          printf '### iOS booking flow\n\nPassed on an iPhone simulator with the real demo data, SharedPreferences and Keychain: catalog, date selection, customer login, three-day total, booking, cancellation, released availability and rebooking of the same dates.\n\nNo customer API or private GPX was used.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify session across ten iOS processes
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/booking-flow"
+          flutter build ios --simulator --debug --no-pub \
+            --target tool/cold_session_probe.dart \
+            --dart-define=BEAR_CI_COLD_SESSION=true \
+            --dart-define=BEAR_API_URL=
+          app="$GITHUB_WORKSPACE/build/ios/iphonesimulator/Runner.app"
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          test "$bundle" = 'kg.beartrail.bearTrail'
+          xcrun simctl install "$BT_BOOKING_UDID" "$app"
+          data=$(xcrun simctl get_app_container "$BT_BOOKING_UDID" "$bundle" data)
+          test -d "$data/tmp"
+          previous_pid=''
+          for phase in login restore guest interrupt-save recover-blocked interrupt-rotate recover-rotation interrupt-booking recover-booking booking-cleared; do
+            if [ -n "$previous_pid" ]; then
+              xcrun simctl terminate "$BT_BOOKING_UDID" "$bundle"
+              for i in {1..30}; do
+                if ! kill -0 "$previous_pid" 2>/dev/null; then break; fi
+                sleep 1
+              done
+              if kill -0 "$previous_pid" 2>/dev/null; then
+                echo '::error::Previous probe process is still running'; exit 1
+              fi
+            fi
+            xcrun simctl launch --terminate-running-process "$BT_BOOKING_UDID" "$bundle" | tee "$evidence/cold-$phase-launch.txt"
+            probe_pid=$(awk -v bundle="$bundle:" '$1 == bundle && $2 ~ /^[0-9]+$/ {print $2}' "$evidence/cold-$phase-launch.txt")
+            [[ "$probe_pid" =~ ^[0-9]+$ ]]
+            test "$probe_pid" != "$previous_pid"
+            test "$(xcrun simctl get_app_container "$BT_BOOKING_UDID" "$bundle" data)" = "$data"
+            marker="$data/tmp/beartrail-cold-session-$probe_pid.txt"
+            expected="BT_COLD_SESSION_PASS: $phase pid=$probe_pid"
+            ok=0
+            for i in {1..90}; do
+              kill -0 "$probe_pid"
+              if [ -s "$marker" ]; then
+                status=$(cat "$marker")
+                case "$status" in
+                  "$expected")
+                    command=$(ps -p "$probe_pid" -o comm=)
+                    case "$command" in "$executable"|*/"$executable") ;; *) exit 1 ;; esac
+                    printf '%s\n' "$status" | tee -a "$evidence/cold-session.txt"
+                    ok=1; break ;;
+                  BT_COLD_SESSION_FAIL:*) printf '%s\n' "$status"; exit 1 ;;
+                esac
+              fi
+              sleep 1
+            done
+            test "$ok" = 1
+            previous_pid="$probe_pid"
+          done
+          test "$(wc -l < "$evidence/cold-session.txt" | tr -d ' ')" = 10
+          test "$(sed 's/.*pid=//' "$evidence/cold-session.txt" | sort -u | wc -l | tr -d ' ')" = 10
+          xcrun simctl terminate "$BT_BOOKING_UDID" "$bundle"
+          git diff --exit-code -- pubspec.yaml pubspec.lock
+          printf '### iOS cold session probe\n\nTen distinct process IDs, same installed app and data container, verified login, restore, logout, guest restart, interrupted activation, blocked-record cleanup, and interrupted token rotation before reply. Simulated a lost booking response, confirmed read-only recovery after a cold launch, and checked acknowledgement on a further restart. Synthetic identity only.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Enforce shared D1 preflight result
+        if: always() && (steps.shared_d1_preflight.outcome == 'failure' || steps.shared_d1_handoff.outcome == 'failure')
+        run: |
+          echo '::error::Shared D1 iOS preflight or device handoff failed; inspect fixed diagnostic above'
+          exit 1
+      - name: Collect failure evidence from the disposable simulator
+        if: failure() && env.BT_BOOKING_UDID != ''
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP']) / 'booking-flow'
+          root.mkdir(exist_ok=True)
+          udid = os.environ['BT_BOOKING_UDID']
+          # No environment dump, arguments of unrelated processes or customer data.
+          commands = {
+              'failure-device.txt': ['xcrun', 'simctl', 'list', 'devices', 'booted'],
+              'failure-install.txt': ['xcrun', 'simctl', 'get_app_container',
+                                      udid, 'kg.beartrail.bearTrail', 'app'],
+              'failure-processes.txt': ['ps', '-axo', 'pid,etime,comm'],
+              'failure-runner-log.txt': ['xcrun', 'simctl', 'spawn', udid,
+                                         'log', 'show', '--style', 'compact', '--last', '35m',
+                                         '--predicate', 'process == "Runner"'],
+              'failure-screenshot.txt': ['xcrun', 'simctl', 'io', udid,
+                                         'screenshot', str(root / 'failure.png')],
+          }
+          for name, command in commands.items():
+              try:
+                  result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+                  output = result.stdout + result.stderr
+                  if name == 'failure-processes.txt':
+                      output = '\n'.join(line for line in output.splitlines()
+                                         if any(s in line for s in ('simctl', 'Runner', 'xcodebuild', 'dart')))
+                  (root / name).write_text(f'exit={result.returncode}\n' + output[-128000:])
+              except subprocess.TimeoutExpired:
+                  (root / name).write_text('diagnostic timed out\n')
+          PY
+      - name: Upload functional test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-booking-flow-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/booking-flow
+          if-no-files-found: warn
+          retention-days: 7

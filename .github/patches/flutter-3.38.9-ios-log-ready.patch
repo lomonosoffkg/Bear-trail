@@ -1,0 +1,121 @@
+diff --git a/packages/flutter_tools/lib/src/ios/simulators.dart b/packages/flutter_tools/lib/src/ios/simulators.dart
+--- a/packages/flutter_tools/lib/src/ios/simulators.dart
++++ b/packages/flutter_tools/lib/src/ios/simulators.dart
+@@ -381,7 +381,7 @@
+   @override
+   bool supportsRuntimeMode(BuildMode buildMode) => buildMode == BuildMode.debug;
+ 
+-  final _logReaders = <IOSApp?, DeviceLogReader>{};
++  final _logReaders = <IOSApp?, _IOSSimulatorLogReader>{};
+   _IOSSimulatorDevicePortForwarder? _portForwarder;
+ 
+   @override
+@@ -473,17 +473,29 @@
+     );
+ 
+     ProtocolDiscovery? vmServiceDiscovery;
+-    if (debuggingOptions.debuggingEnabled) {
+-      vmServiceDiscovery = ProtocolDiscovery.vmService(
+-        getLogReader(app: package),
+-        ipv6: debuggingOptions.ipv6,
+-        hostPort: debuggingOptions.hostVmServicePort,
+-        devicePort: debuggingOptions.deviceVmServicePort,
+-        logger: globals.logger,
+-      );
+-    }
+-
+-    // Launch the updated application in the simulator.
++    if (debuggingOptions.debuggingEnabled) {
++      final _IOSSimulatorLogReader logReader = getLogReader(app: package);
++      vmServiceDiscovery = ProtocolDiscovery.vmService(
++        logReader,
++        ipv6: debuggingOptions.ipv6,
++        hostPort: debuggingOptions.hostVmServicePort,
++        devicePort: debuggingOptions.deviceVmServicePort,
++        logger: globals.logger,
++      );
++      // Launch the app only after the log stream is ready; otherwise the
++      // Dart VM Service URL it logs on startup can be missed.
++      const warningDelay = Duration(seconds: 30);
++      final timer = Timer(warningDelay, () {
++        globals.printError(
++          'The iOS simulator log stream did not start after ${warningDelay.inSeconds} seconds. '
++          'This is taking much longer than expected...',
++        );
++      });
++      await logReader._ready.future;
++      timer.cancel();
++    }
++
++    // Launch the updated application in the simulator.
+     try {
+       // Use the built application's Info.plist to get the bundle identifier,
+       // which should always yield the correct value and does not require
+@@ -607,7 +619,7 @@
+   }
+ 
+   @override
+-  DeviceLogReader getLogReader({covariant IOSApp? app, bool includePastLogs = false}) {
++  _IOSSimulatorLogReader getLogReader({covariant IOSApp? app, bool includePastLogs = false}) {
+     assert(!includePastLogs, 'Past log reading not supported on iOS simulators.');
+     return _logReaders.putIfAbsent(app, () => _IOSSimulatorLogReader(this, app));
+   }
+@@ -815,10 +827,15 @@
+ 
+   late final _linesController = StreamController<String>.broadcast(
+     onListen: _start,
+-    onCancel: _stop,
+-  );
+-
+-  // We log from two files: the device and the system log.
++    onCancel: _stop,
++  );
++
++  /// Completes once the log stream is ready to deliver events, or has exited.
++  ///
++  /// Recreated on every listen, since each one starts a new log stream.
++  var _ready = Completer<void>();
++
++  // We log from two files: the device and the system log.
+   Process? _deviceProcess;
+   Process? _systemProcess;
+ 
+@@ -828,11 +845,19 @@
+   @override
+   String get name => device.name;
+ 
+-  Future<void> _start() async {
+-    // Unified logging iOS 11 and greater (introduced in iOS 10).
+-    if (await device.sdkMajorVersion >= 11) {
+-      _deviceProcess = await launchDeviceUnifiedLogging(device, _appName);
+-      _deviceProcess?.stdout.transform(utf8LineDecoder).listen(_onUnifiedLoggingLine);
++  Future<void> _start() async {
++    // Use a local so that a previous process exiting late cannot complete it.
++    _ready = Completer<void>();
++    final Completer<void> ready = _ready;
++    // Unified logging iOS 11 and greater (introduced in iOS 10).
++    if (await device.sdkMajorVersion >= 11) {
++      _deviceProcess = await launchDeviceUnifiedLogging(device, _appName);
++      _deviceProcess?.stdout.transform(utf8LineDecoder).listen((String line) {
++        if (!ready.isCompleted) {
++          ready.complete();
++        }
++        _onUnifiedLoggingLine(line);
++      });
+       _deviceProcess?.stderr.transform(utf8LineDecoder).listen(_onUnifiedLoggingLine);
+     } else {
+       // Fall back to syslog parsing.
+@@ -853,8 +878,11 @@
+     // We don't want to wait for the process or its callback. Best effort
+     // cleanup in the callback.
+     unawaited(
+-      _deviceProcess?.exitCode.whenComplete(() {
+-        if (_linesController.hasListener) {
++      _deviceProcess?.exitCode.whenComplete(() {
++        if (!ready.isCompleted) {
++          ready.complete();
++        }
++        if (_linesController.hasListener) {
+           _linesController.close();
+         }
+       }),

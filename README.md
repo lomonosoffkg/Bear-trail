@@ -25,7 +25,18 @@ flutter run
 flutter build apk --release --no-pub
 ```
 
-Путь сборки: `build/app/outputs/flutter-apk/app-release.apk`. GitHub Actions проверяет форматирование, анализирует и тестирует проект, затем публикует артефакт `Bear-Trail-test-APK`. Для iOS потребуется добавить iOS runner и проверить плагины и настройки подписи на macOS.
+Путь сборки: `build/app/outputs/flutter-apk/app-release.apk`. GitHub Actions проверяет форматирование, анализирует и тестирует проект, затем публикует артефакт `Bear-Trail-test-APK`.
+
+## Сборка для симулятора iOS
+
+На macOS с Xcode и Flutter 3.38.9 выполните:
+
+```sh
+flutter pub get --enforce-lockfile
+flutter build ios --simulator --debug --no-codesign --no-pub
+```
+
+Ту же команду запускает GitHub Actions. Для установки на iPhone потребуется настроить подпись в Xcode.
 
 ## Общий каталог и заказы
 

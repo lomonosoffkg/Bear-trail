@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/engine.dart';
 import '../core/store.dart';
 import 'profile.dart';
+import 'quoted_booking_dialog.dart';
 import 'style.dart';
 
 class FleetView extends StatefulWidget {
@@ -17,6 +20,7 @@ class FleetView extends StatefulWidget {
 class _FleetViewState extends State<FleetView> {
   final _fleet = GlobalKey();
   int filter = 0;
+  bool _ciFrameReported = false;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +37,16 @@ class _FleetViewState extends State<FleetView> {
                   (filter == 1) == (car['owner'] == null)),
         )
         .toList();
+    if (const bool.fromEnvironment('BEAR_CI_SMOKE') &&
+        !_ciFrameReported &&
+        store.demo &&
+        !store.busy) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || store.busy || _ciFrameReported) return;
+        _ciFrameReported = true;
+        store.recordFleetFrame(cars.length);
+      });
+    }
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
       children: [
@@ -70,7 +84,7 @@ class _FleetViewState extends State<FleetView> {
                       DecoratedBox(
                         decoration: BoxDecoration(
                           color: ink.withValues(alpha: .85),
-                          border: Border.all(color: sand.withValues(alpha: .6)),
+                          border: Border.all(color: expeditionOrange.withValues(alpha: .6)),
                           borderRadius: BorderRadius.circular(30),
                         ),
                         child: Padding(
@@ -81,7 +95,7 @@ class _FleetViewState extends State<FleetView> {
                           child: Text(
                             t('tag'),
                             style: const TextStyle(
-                              color: sand,
+                              color: expeditionOrange,
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 1,
@@ -133,7 +147,7 @@ class _FleetViewState extends State<FleetView> {
             Text(
               cars.length.toString().padLeft(2, '0'),
               style: const TextStyle(
-                color: sand,
+                color: expeditionOrange,
                 fontFamily: 'Oswald',
                 fontSize: 22,
                 fontWeight: FontWeight.w500,
@@ -225,7 +239,7 @@ class _FleetCard extends StatelessWidget {
                     child: Text(
                       car['edition'],
                       style: const TextStyle(
-                        color: sand,
+                        color: expeditionOrange,
                         fontSize: 10,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 1,
@@ -267,7 +281,7 @@ class _FleetCard extends StatelessWidget {
                     Text(
                       store.money(car['rate']),
                       style: const TextStyle(
-                        color: sand,
+                        color: expeditionOrange,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -278,7 +292,7 @@ class _FleetCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(width: 5),
-                const Icon(Icons.chevron_right, color: sand, size: 19),
+                const Icon(Icons.chevron_right, color: expeditionOrange, size: 19),
               ],
             ),
           ),
@@ -289,9 +303,15 @@ class _FleetCard extends StatelessWidget {
 }
 
 class VehicleView extends StatefulWidget {
-  const VehicleView({super.key, required this.store, required this.id});
+  const VehicleView({
+    super.key,
+    required this.store,
+    required this.id,
+    this.routeId,
+  });
   final TrailStore store;
   final String id;
+  final String? routeId;
   @override
   State<VehicleView> createState() => _VehicleViewState();
 }
@@ -308,8 +328,11 @@ class _VehicleViewState extends State<VehicleView> {
     availability = widget.store.availability(widget.id);
   }
 
-  void reload() =>
-      setState(() => availability = widget.store.availability(widget.id));
+  void reload() {
+    setState(() {
+      availability = widget.store.availability(widget.id);
+    });
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -317,6 +340,13 @@ class _VehicleViewState extends State<VehicleView> {
     builder: (context, _) {
       final s = widget.store;
       final t = s.t;
+      final routeId = widget.routeId;
+      if (routeId != null && !s.canOpenRoute(routeId)) {
+        return Scaffold(
+          appBar: AppBar(title: Text(t('fleet'))),
+          body: Center(child: Text(t('notFound'))),
+        );
+      }
       final car = s.cars.where((c) => c['id'] == widget.id).firstOrNull;
       final modes = [
         'self',
@@ -352,7 +382,7 @@ class _VehicleViewState extends State<VehicleView> {
                   Text(
                     car['edition'],
                     style: const TextStyle(
-                      color: sand,
+                      color: expeditionOrange,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.5,
                     ),
@@ -375,7 +405,7 @@ class _VehicleViewState extends State<VehicleView> {
                   Text(
                     '${s.money(car['rate'])} / ${t('day')}',
                     style: const TextStyle(
-                      color: sand,
+                      color: expeditionOrange,
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
                     ),
@@ -386,10 +416,12 @@ class _VehicleViewState extends State<VehicleView> {
                   FutureBuilder<Json>(
                     future: availability,
                     builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done) {
+                      final sharedCalendar = s.quotedRecoveryAvailable;
+                      if (!sharedCalendar &&
+                          snapshot.connectionState != ConnectionState.done) {
                         return const LinearProgressIndicator();
                       }
-                      if (snapshot.hasError) {
+                      if (!sharedCalendar && snapshot.hasError) {
                         final error = snapshot.error;
                         return OutlinedButton(
                           onPressed: reload,
@@ -398,22 +430,73 @@ class _VehicleViewState extends State<VehicleView> {
                           ),
                         );
                       }
-                      final ranges = (snapshot.data!['ranges'] as List)
-                          .cast<Json>();
+                      final ranges = sharedCalendar
+                          ? <Json>[]
+                          : (snapshot.data!['ranges'] as List).cast<Json>();
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           OutlinedButton.icon(
                             icon: const Icon(Icons.calendar_month),
-                            onPressed: () async {
+                            onPressed: s.busy ? null : () async {
+                              Object? calendarSession;
+                              if (sharedCalendar) {
+                                try {
+                                  calendarSession = s.beginQuotedCalendar(
+                                    routeId: routeId,
+                                  );
+                                } catch (_) {
+                                  notice(context, t('networkError'));
+                                  return;
+                                }
+                                if (calendarSession == null) {
+                                  notice(context, t('forbidden'));
+                                  return;
+                                }
+                              }
                               final chosen = await showDialog<DateTimeRange>(
                                 context: context,
-                                builder: (_) =>
-                                    _Calendar(store: s, ranges: ranges),
+                                builder: (_) => _Calendar(
+                                  store: s, ranges: ranges,
+                                  carId: widget.id, routeId: routeId,
+                                  sharedCalendar: sharedCalendar,
+                                  calendarSession: calendarSession,
+                                ),
                               );
-                              if (chosen != null && mounted) {
-                                setState(() => dates = chosen);
+                              if (chosen == null || !mounted || !context.mounted) {
+                                return;
                               }
+                              // Guests can select dates, but authenticated
+                              // quoted clients must verify shared inventory.
+                              if (sharedCalendar || s.quotedRecoveryAvailable) {
+                                setState(() => dates = null);
+                                if (sharedCalendar &&
+                                    !s.isCurrentQuotedCalendar(
+                                      calendarSession, routeId: routeId,
+                                    )) {
+                                  notice(context, t('forbidden'));
+                                  return;
+                                }
+                                final available = await s.checkQuotedAvailability(
+                                  carId: widget.id,
+                                  startDay: TrailEngine.dateKey(chosen.start),
+                                  endDay: TrailEngine.dateKey(chosen.end),
+                                  routeId: routeId,
+                                );
+                                if (!context.mounted) return;
+                                if (sharedCalendar &&
+                                    !s.isCurrentQuotedCalendar(
+                                      calendarSession, routeId: routeId,
+                                    )) {
+                                  notice(context, t('forbidden'));
+                                  return;
+                                }
+                                if (!available) {
+                                  notice(context, t(s.error ?? 'networkError'));
+                                  return;
+                                }
+                              }
+                              setState(() => dates = chosen);
                             },
                             label: Text(
                               range == null
@@ -471,22 +554,84 @@ class _VehicleViewState extends State<VehicleView> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Text(
-                        '${t('total')}  ${s.money(total)}',
+                        '${t(s.demo ? 'total' : 'quoteEstimate')}  ${s.money(total)}',
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
+                  if (!s.demo && !s.quotedBookingAvailable)
+                    Text(t('quoteUnavailable')),
+                  if (s.quotedBookingAvailable &&
+                      (option != 'self' || selected.isNotEmpty))
+                    Text(t('quoteSelfOnly')),
                   FilledButton(
-                    onPressed: range == null || option == null || s.busy
+                    onPressed: range == null || option == null || s.busy ||
+                        (!s.demo && (!s.quotedBookingAvailable ||
+                          option != 'self' || selected.isNotEmpty))
                         ? null
                         : () async {
+                            if (routeId != null && !s.canOpenRoute(routeId)) {
+                              return;
+                            }
                             if (s.user == null) {
                               if (await showAuth(context, s) != true ||
                                   !context.mounted) {
                                 return;
                               }
+                            }
+                            if (!s.demo) {
+                              final result = await s.requestQuotedRental(
+                                carId: widget.id,
+                                startDay: TrailEngine.dateKey(range.start),
+                                endDay: TrailEngine.dateKey(range.end),
+                                routeId: routeId,
+                                mode: option,
+                                extras: selected.map((entry) => entry.key as String).toList(),
+                                confirm: (quote) async {
+                                  if (!context.mounted) return false;
+                                  return showQuotedBookingConfirmation(
+                                    context, quote: quote, translate: t,
+                                  );
+                                },
+                              );
+                              if (!context.mounted) return;
+                              if (result == null) {
+                                if (s.error != null) {
+                                  notice(context, t(s.error!));
+                                }
+                                if (s.error == 'datesTaken') {
+                                  setState(() {
+                                    dates = null;
+                                    availability = s.availability(widget.id);
+                                  });
+                                }
+                                return;
+                              }
+                              final seen = await showDialog<bool>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (dialogContext) => AlertDialog(
+                                  title: Text(t(result['status'] == 'cancelled'
+                                      ? 'quoteCancelled' : 'booked')),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                                      child: Text(t('quoteResultSeen')),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (seen == true) {
+                                final cleared = await s.acknowledgeQuotedBooking();
+                                if (!context.mounted) return;
+                                if (!cleared) {
+                                  notice(context, t(s.error ?? 'error'));
+                                }
+                              }
+                              if (context.mounted) reload();
+                              return;
                             }
                             final ok = await s.mutate('book', {
                               'car': widget.id,
@@ -494,7 +639,7 @@ class _VehicleViewState extends State<VehicleView> {
                               'extras': selected.map((entry) => entry.key).toList(),
                               'start': TrailEngine.dateKey(range.start),
                               'end': TrailEngine.dateKey(range.end),
-                            });
+                            }, routeId: routeId);
                             if (!context.mounted) return;
                             if (ok) {
                               notice(context, t('booked'));
@@ -514,9 +659,17 @@ class _VehicleViewState extends State<VehicleView> {
 }
 
 class _Calendar extends StatefulWidget {
-  const _Calendar({required this.store, required this.ranges});
+  const _Calendar({
+    required this.store, required this.ranges, required this.carId,
+    required this.routeId, required this.sharedCalendar,
+    required this.calendarSession,
+  });
   final TrailStore store;
   final List<Json> ranges;
+  final String carId;
+  final String? routeId;
+  final bool sharedCalendar;
+  final Object? calendarSession;
   @override
   State<_Calendar> createState() => _CalendarState();
 }
@@ -528,19 +681,92 @@ class _CalendarState extends State<_Calendar> {
   late DateTime month = DateTime.utc(today.year, today.month);
   DateTime? start;
   DateTime? end;
+  final _calendarDays = <String, bool>{};
+  int _calendarRequest = 0;
+  bool _loading = false;
+  bool _failed = false;
+
+  bool get _current => !widget.sharedCalendar ||
+      widget.store.isCurrentQuotedCalendar(
+        widget.calendarSession, routeId: widget.routeId,
+      );
+  bool get _ready => _current && !_loading && !_failed;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.sharedCalendar) _showMonth(month);
+  }
+
+  void _showMonth(DateTime value) {
+    final request = ++_calendarRequest;
+    setState(() {
+      month = value;
+      _loading = widget.sharedCalendar;
+      _failed = false;
+    });
+    if (widget.sharedCalendar) unawaited(_readMonth(value, request));
+  }
+
+  Future<void> _readMonth(DateTime value, int request) async {
+    try {
+      final days = await widget.store.loadQuotedCalendar(
+        widget.calendarSession,
+        carId: widget.carId,
+        startDay: TrailEngine.dateKey(value),
+        endDay: TrailEngine.dateKey(DateTime.utc(value.year, value.month + 1)),
+        routeId: widget.routeId,
+      );
+      if (!mounted || request != _calendarRequest || !_current) return;
+      setState(() {
+        // Only a newly validated snapshot replaces the displayed month.
+        // Previous visited months are advisory for a cross-month selection.
+        _calendarDays.addAll(days);
+        _loading = false;
+        if (start != null &&
+            (end == null ? blocked(start!) : intersects(start!, end!))) {
+          start = null;
+          end = null;
+        }
+      });
+    } catch (_) {
+      if (!mounted || request != _calendarRequest) return;
+      setState(() {
+        _calendarDays.clear();
+        _loading = false;
+        _failed = true;
+        start = null;
+        end = null;
+      });
+    }
+  }
 
   bool blocked(DateTime day) =>
       intersects(day, day.add(const Duration(days: 1)));
-  bool intersects(DateTime first, DateTime last) => widget.ranges.any(
-    (r) => TrailEngine.overlaps(
-      r,
-      TrailEngine.dateKey(first),
-      TrailEngine.dateKey(last),
-    ),
-  );
+
+  bool intersects(DateTime first, DateTime last) {
+    if (widget.sharedCalendar) {
+      if (!_ready) return true;
+      for (var day = first; day.isBefore(last);
+          day = day.add(const Duration(days: 1))) {
+        if (_calendarDays[TrailEngine.dateKey(day)] != true) return true;
+      }
+      return false;
+    }
+    return widget.ranges.any(
+      (r) => TrailEngine.overlaps(
+        r, TrailEngine.dateKey(first), TrailEngine.dateKey(last),
+      ),
+    );
+  }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.store,
+    builder: (context, _) => _buildCalendar(context),
+  );
+
+  Widget _buildCalendar(BuildContext context) {
     final t = widget.store.t;
     final lang = widget.store.language;
     final names = switch (lang) {
@@ -563,7 +789,7 @@ class _CalendarState extends State<_Calendar> {
             children: [
               Text(
                 t(start == null || end != null ? 'start' : 'end'),
-                style: const TextStyle(color: sand),
+                style: const TextStyle(color: expeditionOrange),
               ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -575,14 +801,10 @@ class _CalendarState extends State<_Calendar> {
                             context,
                           ).previousMonthTooltip,
                     onPressed:
-                        month.year == today.year && month.month == today.month
+                        !_current || _loading ||
+                            (month.year == today.year && month.month == today.month)
                         ? null
-                        : () => setState(
-                            () => month = DateTime.utc(
-                              month.year,
-                              month.month - 1,
-                            ),
-                          ),
+                        : () => _showMonth(DateTime.utc(month.year, month.month - 1)),
                     icon: const Icon(Icons.chevron_left),
                   ),
                   Flexible(
@@ -593,18 +815,11 @@ class _CalendarState extends State<_Calendar> {
                         ? 'Кийинки ай'
                         : MaterialLocalizations.of(context).nextMonthTooltip,
                     onPressed:
-                        DateTime.utc(
-                              month.year,
-                              month.month + 1,
-                            ).difference(today).inDays >
-                            395
+                        !_current || _loading ||
+                            DateTime.utc(month.year, month.month + 1)
+                                .difference(today).inDays > 395
                         ? null
-                        : () => setState(
-                            () => month = DateTime.utc(
-                              month.year,
-                              month.month + 1,
-                            ),
-                          ),
+                        : () => _showMonth(DateTime.utc(month.year, month.month + 1)),
                     icon: const Icon(Icons.chevron_right),
                   ),
                 ],
@@ -623,8 +838,18 @@ class _CalendarState extends State<_Calendar> {
                 ],
               ),
               const SizedBox(height: 4),
-              for (var row = 0; row * 7 < first + count; row++)
-                Row(
+              if (!_current)
+                Text(t('forbidden'))
+              else if (_loading)
+                const LinearProgressIndicator()
+              else if (_failed)
+                OutlinedButton(
+                  onPressed: () => _showMonth(month),
+                  child: Text("${t('networkError')} · ${t('retry')}"),
+                )
+              else
+                for (var row = 0; row * 7 < first + count; row++)
+                  Row(
                   children: [
                     for (var column = 0; column < 7; column++)
                       Expanded(
@@ -651,7 +876,8 @@ class _CalendarState extends State<_Calendar> {
           child: Text(t('close')),
         ),
         FilledButton(
-          onPressed: end == null
+          onPressed: !_ready || start == null || end == null ||
+                  intersects(start!, end!)
               ? null
               : () => Navigator.pop(
                   context,
@@ -704,9 +930,9 @@ class _CalendarState extends State<_Calendar> {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: marked
-                  ? sand
+                  ? expeditionOrange
                   : inside
-                  ? sand.withValues(alpha: .25)
+                  ? expeditionOrange.withValues(alpha: .25)
                   : null,
               borderRadius: BorderRadius.circular(8),
             ),
