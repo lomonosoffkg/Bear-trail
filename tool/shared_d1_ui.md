@@ -109,3 +109,16 @@ Only fixed categories from captured output are emitted for a credential-free
 probe failure; never emit raw logs, paths, service URLs or exception contents.
 Cleanup still runs and cannot replace an earlier error. The actual cause of
 missing Android readiness or the exact timed-out iOS command requires new CI.
+
+### Android cache location correction
+
+On a183213a, iOS handoff passed in CI 50779445679. Android CI 50779445699
+reported `BT_SHARED_D1_READY_FAIL: seen=0 exit=1` and `manifest_wait`
+after the driver connected. Flutter 3.38.9's PathUtils.getCacheDirectory
+prefers Android getCodeCacheDir(), whereas the host read only cache.
+The host now checks the nonce-specific readiness file in code_cache and cache
+using run-as, rejects ambiguous/invalid readiness, and injects the manifest
+only into the directory selected by the readiness file and validated live PID.
+Only the fixed directory name is logged; both nonce-specific locations are
+cleaned. The iOS handoff is unchanged. Host self-test covers the directory
+selection; device CI must confirm the actual cause and both Android phases.

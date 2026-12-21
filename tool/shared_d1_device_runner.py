@@ -107,6 +107,22 @@ def probe_log_categories(log):
     return tuple(label for label, fragment in patterns if fragment in log)
 
 
+# Flutter 3.38.9 PathUtils.getCacheDirectory prefers getCodeCacheDir().
+# Dart Directory.systemTemp can therefore be code_cache, not cache.
+ANDROID_TEMP_DIRS = ('code_cache', 'cache')
+
+
+def android_ready_location(values):
+    require(set(values) == set(ANDROID_TEMP_DIRS), 'invalid Android readiness locations')
+    present = [(directory, pid) for directory, pid in values.items() if pid]
+    require(len(present) <= 1, 'ambiguous Android readiness location')
+    if not present:
+        return None
+    directory, pid = present[0]
+    require(re.fullmatch(r'[1-9][0-9]*', pid), 'invalid Android readiness PID')
+    return directory, pid
+
+
 def defines(phase, nonce):
     return ['--dart-define=BEAR_CI_INTEGRATION=true', '--dart-define=BEAR_API_URL=',
             f'--dart-define=BEAR_SHARED_D1_PHASE={phase}',
@@ -322,22 +338,40 @@ def execute(platform, phase, manifest=None, *, probe=False):
         if endpoint is not None:
             run(adb + ['reverse', '--no-rebind', endpoint, endpoint])
 
+        ready_directory = None
+
         def read_ready():
-            return output(adb + ['shell', 'run-as', ANDROID, 'cat', f'cache/{stem}.ready'])
+            nonlocal ready_directory
+            found = android_ready_location({
+                folder: output(adb + ['shell', 'run-as', ANDROID, 'cat',
+                                      f'{folder}/{stem}.ready'])
+                for folder in ANDROID_TEMP_DIRS
+            })
+            if found is None:
+                return ''
+            folder, pid = found
+            require(ready_directory in (None, folder), 'Android readiness location changed')
+            if ready_directory is None:
+                print(f'BT_SHARED_D1_ANDROID_READY_DIR: {folder}', flush=True)
+            ready_directory = folder
+            return pid
 
         def same_pid(pid):
             return output(adb + ['shell', 'pidof', ANDROID]) == pid
 
         def inject():
             # Atomic rename after all bytes arrive; never use a command-line secret.
+            require(ready_directory in ANDROID_TEMP_DIRS, 'Android readiness location missing')
+            prefix = f'{ready_directory}/{stem}'
             command = (f"run-as {ANDROID} sh -c 'umask 077; "
-                       f"cat > cache/{stem}.partial && mv cache/{stem}.partial cache/{stem}.json'")
+                       f"cat > {prefix}.partial && mv {prefix}.partial {prefix}.json'")
             run(adb + ['shell', '-T', command], data=raw)
 
         def cleanup():
             run(adb + ['shell', 'am', 'force-stop', ANDROID], check=False)
             run(adb + ['shell', 'run-as', ANDROID, 'rm', '-f',
-                       *[f'cache/{stem}.{ext}' for ext in ('ready', 'partial', 'json')]],
+                       *[f'{folder}/{stem}.{ext}' for folder in ANDROID_TEMP_DIRS
+                         for ext in ('ready', 'partial', 'json')]],
                 check=False)
             if endpoint is not None:
                 run(adb + ['reverse', '--remove', endpoint])
@@ -487,6 +521,22 @@ def probe_platform(platform):
 
 
 def self_test():
+    require(android_ready_location({'code_cache': '', 'cache': ''}) is None,
+            'absent readiness accepted')
+    for folder in ANDROID_TEMP_DIRS:
+        values = {key: '42' if key == folder else '' for key in ANDROID_TEMP_DIRS}
+        require(android_ready_location(values) == (folder, '42'),
+                'valid Android readiness rejected')
+    for invalid in ({'code_cache': '42', 'cache': '42'},
+                    {'code_cache': '42', 'cache': '43'},
+                    {'code_cache': '0', 'cache': ''},
+                    {'code_cache': '../path', 'cache': ''},
+                    {'other': '42', 'cache': ''}):
+        try:
+            android_ready_location(invalid)
+        except GuardError:
+            continue
+        raise AssertionError('unsafe Android readiness accepted')
     require(probe_log_categories('private/path\nshared_d1_manifest_not_delivered\n'
                                  'Connected to Flutter application.') ==
             ('manifest_wait', 'driver_connected'), 'probe diagnostic classification failed')
