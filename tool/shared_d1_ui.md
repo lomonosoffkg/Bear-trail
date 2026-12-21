@@ -29,6 +29,15 @@ python3 tool/shared_d1_device_runner.py --prepare /absolute/new/private/phase-bu
 export BT_SHARED_D1_PREPARED_DIR=/absolute/new/private/phase-builds
 ```
 
+For preparations containing iOS, compile from a disposable detached local Git
+worktree at the same HEAD. Enforce the dependency lock there; only modifications
+to the two generated CocoaPods Xcode integration files are accepted in that
+worktree (never in the original checkout). Any other tracked change, deletion,
+or HEAD mismatch fails preparation. The original checkout remains subject to
+the strict clean-source gate. The worktree is removed before writing the
+preparation record. `BT_SHARED_D1_ISOLATED_SOURCE_PASS` identifies that step;
+it does not prove device UI execution.
+
 Preparation builds and keeps three separate debug variants (Android create,
 iOS cancel, Android verify), each with its own nonce, without a server
 manifest. It records the clean source HEAD, and the private preparation

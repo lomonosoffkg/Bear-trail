@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Trusted local device adapter for native-ui-orchestrator.py, no deployment."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -106,6 +107,66 @@ def source_head():
     return head
 
 
+# CocoaPods changes these two tracked Xcode integration files on a clean
+# checkout (iOS CI 50750947522). Never normalize or accept changes in ROOT.
+IOS_GENERATED_PATHS = {
+    b'ios/Runner.xcodeproj/project.pbxproj',
+    b'ios/Runner.xcworkspace/contents.xcworkspacedata',
+}
+
+
+def validate_generated_changes(raw):
+    fields = raw.split(b'\x00')
+    require(fields[-1] == b'' and (len(fields) - 1) % 2 == 0,
+            'invalid isolated source diff')
+    for status, path in zip(fields[0:-1:2], fields[1:-1:2]):
+        require(status == b'M' and path in IOS_GENERATED_PATHS,
+                'unexpected isolated source change')
+
+
+def verify_isolated_source(source, head):
+    require(output(['git', '-C', str(source), 'rev-parse', 'HEAD']) == head,
+            'isolated build HEAD mismatch')
+    diff = run(['git', '-C', str(source), 'diff', '--name-status', '-z',
+                '--no-renames', 'HEAD', '--'])
+    validate_generated_changes(diff.stdout)
+
+
+@contextmanager
+def build_source(head, phases):
+    if not any(platform == 'ios' for platform, _ in phases):
+        yield ROOT
+        return
+    # A detached local worktree contains the exact committed source. Xcode and
+    # CocoaPods may generate their integration files there, never in ROOT.
+    # No remote ref, credential or server fixture is used.
+    with tempfile.TemporaryDirectory(prefix='beartrail-ios-source-') as tmp:
+        source = Path(tmp) / 'checkout'
+        result = subprocess.run(['git', '-C', str(ROOT), 'worktree', 'add',
+                                 '--detach', '--quiet', str(source), head],
+                                capture_output=True, timeout=120, check=False)
+        require(result.returncode == 0, 'isolated worktree creation failed')
+        try:
+            verify_isolated_source(source, head)
+            with tempfile.TemporaryFile() as log:
+                result = subprocess.run(['flutter', 'pub', 'get', '--enforce-lockfile'],
+                                        cwd=source, stdout=log, stderr=subprocess.STDOUT,
+                                        timeout=300, check=False)
+                require(result.returncode == 0, 'isolated dependency setup failed')
+            verify_isolated_source(source, head)
+            yield source
+            verify_isolated_source(source, head)
+        finally:
+            # Remove only the disposable local worktree created above, including
+            # its generated build files. Do not reset the original checkout.
+            result = subprocess.run(['git', '-C', str(ROOT), 'worktree', 'remove',
+                                     '--force', str(source)], capture_output=True,
+                                    timeout=120, check=False)
+            require(result.returncode == 0, 'isolated worktree cleanup failed')
+    print('BT_SHARED_D1_ISOLATED_SOURCE_PASS: original checkout preserved',
+          flush=True)
+
+
 def prepared_binary(directory, platform, phase):
     return directory / f'{platform}-{phase}' / (
         'app-debug.apk' if platform == 'android' else 'Runner.app')
@@ -163,31 +224,34 @@ def prepare(directory, platform_only=None):
     print('BT_SHARED_D1_PREPARE_CHECKOUT_PASS', flush=True)
     directory.mkdir(mode=0o700, exist_ok=False)
     nonces = {}
-    for platform, phase in phases:
-        nonce = secrets.token_hex(16)
-        nonces[f'{platform}-{phase}'] = nonce
-        target = prepared_binary(directory, platform, phase)
-        target.parent.mkdir(mode=0o700)
-        android = platform == 'android'
-        command = ['flutter', 'build', 'apk' if android else 'ios',
-                   '--debug', '--no-pub', '--target', 'integration_test/shared_d1_ui_test.dart']
-        if not android:
-            command.append('--simulator')
-        print(f'BT_SHARED_D1_PREPARE_BEGIN: {platform} {phase}', flush=True)
-        # Do not expose private tool output or turn a build failure into a pass.
-        with tempfile.TemporaryFile() as log:
-            result = subprocess.run(command + defines(phase, nonce), cwd=ROOT, stdout=log,
-                                    stderr=subprocess.STDOUT, timeout=1800, check=False)
-            if result.returncode != 0:
-                print(f'BT_SHARED_D1_PREPARE_BUILD_FAIL: {platform} {phase} exit={result.returncode}',
-                      file=sys.stderr, flush=True)
-                raise RuntimeError('phase build failed')
-        if android:
-            shutil.copy2(ROOT / 'build/app/outputs/flutter-apk/app-debug.apk', target)
-        else:
-            shutil.copytree(ROOT / 'build/ios/iphonesimulator/Runner.app', target,
-                            symlinks=True)
-        print(f'BT_SHARED_D1_PREPARE_PHASE_PASS: {platform} {phase}', flush=True)
+    with build_source(head, phases) as source:
+        for platform, phase in phases:
+            nonce = secrets.token_hex(16)
+            nonces[f'{platform}-{phase}'] = nonce
+            target = prepared_binary(directory, platform, phase)
+            target.parent.mkdir(mode=0o700)
+            android = platform == 'android'
+            command = ['flutter', 'build', 'apk' if android else 'ios',
+                       '--debug', '--no-pub', '--target', 'integration_test/shared_d1_ui_test.dart']
+            if not android:
+                command.append('--simulator')
+            print(f'BT_SHARED_D1_PREPARE_BEGIN: {platform} {phase}', flush=True)
+            # Do not expose private tool output or turn a build failure into a pass.
+            with tempfile.TemporaryFile() as log:
+                result = subprocess.run(command + defines(phase, nonce), cwd=source, stdout=log,
+                                        stderr=subprocess.STDOUT, timeout=1800, check=False)
+                if result.returncode != 0:
+                    print(f'BT_SHARED_D1_PREPARE_BUILD_FAIL: {platform} {phase} exit={result.returncode}',
+                          file=sys.stderr, flush=True)
+                    raise RuntimeError('phase build failed')
+            if android:
+                shutil.copy2(source / 'build/app/outputs/flutter-apk/app-debug.apk', target)
+            else:
+                shutil.copytree(source / 'build/ios/iphonesimulator/Runner.app', target,
+                                symlinks=True)
+            if source != ROOT:
+                verify_isolated_source(source, head)
+            print(f'BT_SHARED_D1_PREPARE_PHASE_PASS: {platform} {phase}', flush=True)
     require(source_head() == head, 'source changed during preparation')
     fd = os.open(directory / 'prepared.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as target:
@@ -315,6 +379,20 @@ def execute(platform, phase, manifest):
 
 
 def self_test():
+    validate_generated_changes(b'')
+    for path in IOS_GENERATED_PATHS:
+        validate_generated_changes(b'M\x00' + path + b'\x00')
+    for bad in (b'M\x00pubspec.lock\x00',
+                b'M\x00lib/main.dart\x00',
+                b'D\x00ios/Runner.xcodeproj/project.pbxproj\x00',
+                b'M\x00ios/Runner.xcodeproj/project.pbxproj',
+                b'M\x00ios/Runner.xcworkspace/contents.xcworkspacedata\x00'
+                b'M\x00pubspec.yaml\x00'):
+        try:
+            validate_generated_changes(bad)
+        except GuardError:
+            continue
+        raise AssertionError('unexpected generated change accepted')
     nonce = 'a' * 32
     good = f'BT_SHARED_D1_DRIVER_RESULT: {nonce} android create pid=42'
     require(driver_pid(good, nonce, 'android', 'create') == '42', 'valid evidence rejected')
