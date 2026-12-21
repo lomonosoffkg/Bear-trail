@@ -122,3 +122,7 @@ only into the directory selected by the readiness file and validated live PID.
 Only the fixed directory name is logged; both nonce-specific locations are
 cleaned. The iOS handoff is unchanged. Host self-test covers the directory
 selection; device CI must confirm the actual cause and both Android phases.
+
+### 2026-12-21: bounded simulator recovery and controlled boot-order probe
+
+Run 50810036759 timed out at the read-only simctl list query before the iOS handoff; independent native booking and all ten cold-session phases passed. Only the exact booted-device listing retries once on TimeoutExpired; nonzero responses and mutating operations remain failures. Dual-host run 50810036661 timed out at 21 minutes with Android boot incomplete (emulator increased RAM to 4096 MB and reduced virtual cores to 1). Test Android-first startup on the same standard Intel image without increasing the 30-minute job cap. Android and iOS must both respond after the second boot; this remains a host probe, not a booking or server test.

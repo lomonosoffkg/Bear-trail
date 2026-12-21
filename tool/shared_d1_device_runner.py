@@ -54,14 +54,23 @@ def run(args, *, data=None, check=True):
     # Keep a finite command budget and never print arbitrary arguments/output.
     simulator = args[:2] == ['xcrun', 'simctl']
     timeout = 60 if simulator else 20
-    try:
-        result = subprocess.run(args, input=data, capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        if simulator:
-            operation = args[2]
-            if operation in ('list', 'get_app_container', 'terminate', 'uninstall'):
-                print(f'BT_SHARED_D1_SIMCTL_TIMEOUT: {operation}', file=sys.stderr, flush=True)
-        raise
+    # Only retry the exact read-only booted-device query once. CI 50810036759
+    # timed out here before handoff, although subsequent native tests passed.
+    attempts = 2 if args == ['xcrun', 'simctl', 'list', 'devices', 'booted', '--json'] else 1
+    for attempt in range(attempts):
+        try:
+            result = subprocess.run(args, input=data, capture_output=True, timeout=timeout)
+            if attempt and result.returncode == 0:
+                print('BT_SHARED_D1_SIMCTL_LIST_RECOVERED', flush=True)
+            break
+        except subprocess.TimeoutExpired:
+            if simulator:
+                operation = args[2]
+                if operation in ('list', 'get_app_container', 'terminate', 'uninstall'):
+                    print(f'BT_SHARED_D1_SIMCTL_TIMEOUT: {operation}', file=sys.stderr, flush=True)
+            if attempt + 1 == attempts:
+                raise
+            print('BT_SHARED_D1_SIMCTL_LIST_RETRY', flush=True)
     if check:
         require(result.returncode == 0, 'device command failed')
     return result
@@ -521,6 +530,35 @@ def probe_platform(platform):
 
 
 def self_test():
+    from unittest.mock import patch
+    listing = ['xcrun', 'simctl', 'list', 'devices', 'booted', '--json']
+    expired = subprocess.TimeoutExpired(listing, 60)
+    ok = subprocess.CompletedProcess(listing, 0, stdout=b'{}', stderr=b'')
+    with patch.object(subprocess, 'run', side_effect=[expired, ok]) as mocked:
+        require(run(listing) is ok and mocked.call_count == 2,
+                'read-only simulator timeout recovery failed')
+    with patch.object(subprocess, 'run', side_effect=[expired, expired]) as mocked:
+        try:
+            run(listing)
+        except subprocess.TimeoutExpired:
+            require(mocked.call_count == 2, 'unbounded simulator retry')
+        else:
+            raise AssertionError('repeated simulator timeout accepted')
+    with patch.object(subprocess, 'run', side_effect=expired) as mocked:
+        try:
+            run(['xcrun', 'simctl', 'uninstall', 'device', IOS])
+        except subprocess.TimeoutExpired:
+            require(mocked.call_count == 1, 'mutating command retried')
+        else:
+            raise AssertionError('mutating command timeout accepted')
+    with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess(
+            listing, 1, stdout=b'', stderr=b'')) as mocked:
+        try:
+            run(listing)
+        except GuardError:
+            require(mocked.call_count == 1, 'non-timeout failure retried')
+        else:
+            raise AssertionError('nonzero simulator command accepted')
     require(android_ready_location({'code_cache': '', 'cache': ''}) is None,
             'absent readiness accepted')
     for folder in ANDROID_TEMP_DIRS:

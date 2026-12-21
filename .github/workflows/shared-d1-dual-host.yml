@@ -24,8 +24,8 @@ jobs:
           df -h /
           "${ANDROID_HOME:?}/emulator/emulator" -accel-check
           echo 'BT_SHARED_D1_HOST_ACCEL_PASS'
-      - name: Boot one available iPhone simulator
-        timeout-minutes: 12
+      - name: Select one shutdown iPhone simulator without booting
+        timeout-minutes: 3
         shell: bash
         run: |
           set -euo pipefail
@@ -34,6 +34,9 @@ jobs:
           import json, os, re
           from pathlib import Path
           devices = json.loads((Path(os.environ['RUNNER_TEMP']) / 'bt-dual-ios.json').read_text())['devices']
+          if any(d['state'] != 'Shutdown' for runtime, entries in devices.items()
+                 if '.iOS-' in runtime for d in entries if d.get('isAvailable')):
+              raise SystemExit('iOS simulator not quiescent; controlled boot-order probe aborted')
           candidates = []
           for runtime, entries in devices.items():
               if '.iOS-' not in runtime:
@@ -48,12 +51,9 @@ jobs:
           print(udid + '|' + state)
           PY
           IFS='|' read -r udid state < "$RUNNER_TEMP/bt-dual-ios-selected.txt"
-          if [ "$state" != 'Booted' ]; then
-            xcrun simctl boot "$udid"
-          fi
-          xcrun simctl bootstatus "$udid" -b
+          test "$state" = Shutdown
           printf 'BT_DUAL_IOS_UDID=%s\n' "$udid" >> "$GITHUB_ENV"
-          echo 'BT_SHARED_D1_HOST_IOS_BOOT_PASS'
+          echo 'BT_SHARED_D1_HOST_IOS_SELECTED_SHUTDOWN'
       - name: Prepare single-command dual-host probe
         shell: bash
         run: |
@@ -63,15 +63,28 @@ jobs:
           test "$(adb -s emulator-5554 get-state)" = device
           test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
           test "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          echo 'BT_SHARED_D1_HOST_ANDROID_BOOT_FIRST_PASS'
+          # Android is already ready. Boot the selected iPhone now, without
+          # stopping Android. Keep a separate finite budget for simctl.
+          python3 - <<'PY'
+          import os, subprocess
+          udid = os.environ['BT_DUAL_IOS_UDID']
+          subprocess.run(['xcrun', 'simctl', 'boot', udid], check=True, timeout=90)
+          subprocess.run(['xcrun', 'simctl', 'bootstatus', udid, '-b'], check=True, timeout=420)
+          PY
+          echo 'BT_SHARED_D1_HOST_IOS_BOOT_PASS'
+          test "$(adb -s emulator-5554 get-state)" = device
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" = 35
           xcrun simctl list devices booted --json | python3 -c 'import json,os,sys; devices=json.load(sys.stdin)["devices"]; assert any(d["udid"]==os.environ["BT_DUAL_IOS_UDID"] and d["state"]=="Booted" for entries in devices.values() for d in entries)'
           xcrun simctl getenv "$BT_DUAL_IOS_UDID" HOME >/dev/null
           echo 'BT_SHARED_D1_DUAL_HOST_PASS: Android API 35 and iOS simultaneously responsive; no app or server'
           BASH
           bash -n "$RUNNER_TEMP/bt-dual-probe.sh"
-      # SDK installation and AVD creation took over seven minutes in run 50800802831.
-      # Give the action its full 600-second boot window without increasing the job cap.
-      - name: Boot Android while the same iPhone simulator remains available
-        timeout-minutes: 21
+      # Both iOS-first probes timed out during Android boot. Test the opposite
+      # order; retain the same image, AVD, acceleration and 30-minute job cap.
+      - name: Boot Android first then iOS and verify both remain responsive
+        timeout-minutes: 27
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
