@@ -89,14 +89,18 @@ def source_head():
     require(re.fullmatch(r'[0-9a-f]{40}', head), 'cannot verify source HEAD')
     diff = run(['git', '-C', str(ROOT), 'diff', '--quiet', 'HEAD', '--'], check=False)
     if diff.returncode != 0:
-        # Only disclose fixed source paths, never diff contents or arbitrary filenames.
-        candidates = ('ios/Runner.xcodeproj/project.pbxproj', 'ios/Runner/Info.plist',
-                      'pubspec.yaml', 'pubspec.lock')
-        for candidate in candidates:
-            changed = run(['git', '-C', str(ROOT), 'diff', '--quiet', 'HEAD', '--', candidate],
-                          check=False)
-            if changed.returncode == 1:
-                print(f'BT_SHARED_D1_TRACKED_CHANGE: {candidate}', file=sys.stderr, flush=True)
+        # Report only paths already committed in HEAD, never diff contents,
+        # untracked file names, or arbitrary strings from tool errors.
+        changed = run(['git', '-C', str(ROOT), 'diff', '--name-only', '-z',
+                       '--no-renames', 'HEAD', '--'], check=False)
+        tracked = run(['git', '-C', str(ROOT), 'ls-tree', '-r', '--name-only',
+                       '-z', 'HEAD'], check=False)
+        if changed.returncode == 0 and tracked.returncode == 0:
+            known = set(tracked.stdout.split(b'\x00'))
+            for raw in changed.stdout.split(b'\x00'):
+                if raw in known and re.fullmatch(rb'[A-Za-z0-9_./-]{1,240}', raw):
+                    print(f'BT_SHARED_D1_TRACKED_CHANGE: {raw.decode("ascii")}',
+                          file=sys.stderr, flush=True)
         print(f'BT_SHARED_D1_SOURCE_DIFF_EXIT: {diff.returncode}', file=sys.stderr, flush=True)
         raise GuardError('tracked source is not clean')
     return head
