@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:integration_test/integration_test_driver.dart';
 
 Future<void> main() => integrationDriver(
@@ -13,7 +15,7 @@ Future<void> main() => integrationDriver(
             (data['platform'] == 'ios' && data['phase'] == 'cancel'))) {
       throw StateError('invalid_shared_d1_driver_evidence');
     }
-    print(
+    stdout.writeln(
       'BT_SHARED_D1_DRIVER_RESULT: ${data['nonce']} '
       '${data['platform']} ${data['phase']} pid=${data['pid']}',
     );
