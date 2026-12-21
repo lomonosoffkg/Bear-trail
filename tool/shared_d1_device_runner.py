@@ -71,8 +71,9 @@ def stop_drive(process):
             process.wait(timeout=5)
 
 
-def driver_pid(log, nonce, platform, phase):
-    pattern = rf'BT_SHARED_D1_DRIVER_RESULT: {nonce} {platform} {phase} pid=([1-9][0-9]*)'
+def driver_pid(log, nonce, platform, phase, *, probe=False):
+    marker = 'BT_SHARED_D1_PROBE_RESULT' if probe else 'BT_SHARED_D1_DRIVER_RESULT'
+    pattern = rf'{marker}: {nonce} {platform} {phase} pid=([1-9][0-9]*)'
     matches = [m[1] for line in log.splitlines()
                if (m := re.fullmatch(pattern, line.strip()))]
     require(len(matches) == 1, 'missing or duplicate driver result')
@@ -263,15 +264,21 @@ def prepare(directory, platform_only=None):
         print(f'BT_SHARED_D1_PLATFORM_PREPARE_PASS: {platform_only} {len(phases)} debug variants; no device UI')
 
 
-def execute(platform, phase, manifest):
+def execute(platform, phase, manifest=None, *, probe=False):
     require((platform, phase) in PHASES, 'invalid phase')
     require(os.environ.get('BT_SHARED_D1_DISPOSABLE') == '1',
             'explicit disposable emulator/simulator required')
     directory = Path(os.environ.get('BT_SHARED_D1_PREPARED_DIR', ''))
-    nonces = read_prepared(directory, source_head())
+    nonces = read_prepared(directory, source_head(), platform if probe else None)
     binary = prepared_binary(directory, platform, phase)
     nonce = nonces[f'{platform}-{phase}']
-    raw, port = read_manifest(manifest, platform)
+    if probe:
+        # No session, server endpoint or credential in the isolated handoff probe.
+        raw = json.dumps(dict(fixture='beartrail-device-handoff-probe-v1',
+                              nonce=nonce, phase=phase), separators=(',', ':')).encode()
+        port = None
+    else:
+        raw, port = read_manifest(manifest, platform)
     stem = 'beartrail-shared-d1-' + nonce
     android = platform == 'android'
     if android:
@@ -283,8 +290,9 @@ def execute(platform, phase, manifest):
         installed = output(adb + ['shell', 'pm', 'path', ANDROID])
         require(bool(installed) == (phase == 'verify'), 'unexpected installed state')
         device = serial
-        endpoint = f'tcp:{port}'
-        run(adb + ['reverse', '--no-rebind', endpoint, endpoint])
+        endpoint = f'tcp:{port}' if port is not None else None
+        if endpoint is not None:
+            run(adb + ['reverse', '--no-rebind', endpoint, endpoint])
 
         def read_ready():
             return output(adb + ['shell', 'run-as', ANDROID, 'cat', f'cache/{stem}.ready'])
@@ -303,7 +311,8 @@ def execute(platform, phase, manifest):
             run(adb + ['shell', 'run-as', ANDROID, 'rm', '-f',
                        *[f'cache/{stem}.{ext}' for ext in ('ready', 'partial', 'json')]],
                 check=False)
-            run(adb + ['reverse', '--remove', endpoint])
+            if endpoint is not None:
+                run(adb + ['reverse', '--remove', endpoint])
     else:
         device = os.environ.get('BT_SHARED_D1_IOS_UDID', '')
         require(re.fullmatch(r'[0-9A-Fa-f-]{36}', device), 'simulator UDID required')
@@ -368,14 +377,57 @@ def execute(platform, phase, manifest):
                 require(remaining > 0, 'device phase timed out')
                 require(process.wait(timeout=remaining) == 0, 'Flutter drive failed')
                 log.seek(0)
-                result = driver_pid(log.read().decode(errors='replace'), nonce, platform, phase)
+                result = driver_pid(log.read().decode(errors='replace'), nonce, platform, phase,
+                                    probe=probe)
                 require(result == pid and same_pid(pid), 'device PID evidence mismatch')
             finally:
                 stop_drive(process)
     finally:
         cleanup()
-    print(f'BT_SHARED_D1_DEVICE_UI_PASS: {platform} {phase}')
-    print(f'BT_SHARED_D1_DEVICE_PID: {platform} {phase} pid={pid}')
+    if probe:
+        print(f'BT_SHARED_D1_HANDOFF_PROBE_PASS: {platform} {phase} pid={pid}', flush=True)
+    else:
+        print(f'BT_SHARED_D1_DEVICE_UI_PASS: {platform} {phase}')
+        print(f'BT_SHARED_D1_DEVICE_PID: {platform} {phase} pid={pid}')
+    return pid
+
+
+def probe_platform(platform):
+    """Exercise the real prebuilt device/driver handoff without any server."""
+    require(os.environ.get('BT_SHARED_D1_DISPOSABLE') == '1', 'disposable device required')
+    require(platform in ('android', 'ios'), 'invalid probe platform')
+    if platform == 'android':
+        serial = os.environ.get('BT_SHARED_D1_ANDROID_SERIAL', '')
+        require(re.fullmatch(r'emulator-[0-9]+', serial), 'not an Android emulator')
+        adb = ['adb', '-s', serial]
+        require(output(adb + ['shell', 'getprop', 'ro.kernel.qemu']) == '1',
+                'emulator property not verified')
+        installed = lambda: bool(output(adb + ['shell', 'pm', 'path', ANDROID]))
+        remove = lambda: run(adb + ['uninstall', ANDROID])
+    else:
+        device = os.environ.get('BT_SHARED_D1_IOS_UDID', '')
+        require(re.fullmatch(r'[0-9A-Fa-f-]{36}', device), 'simulator UDID required')
+        sim = ['xcrun', 'simctl']
+        booted = json.loads(run(sim + ['list', 'devices', 'booted', '--json']).stdout)
+        require(any(d.get('udid') == device and d.get('state') == 'Booted'
+                    for group in booted['devices'].values() for d in group),
+                'not a booted simulator')
+        installed = lambda: bool(output(sim + ['get_app_container', device, IOS, 'data']))
+        remove = lambda: run(sim + ['uninstall', device, IOS])
+    require(not installed(), 'probe requires a fresh disposable device')
+    used = set()
+    try:
+        for p, phase in preparation_phases(platform):
+            pid = execute(p, phase, probe=True)
+            require(pid not in used, 'reused probe process')
+            used.add(pid)
+    finally:
+        # Remove only the ephemeral probe app installed on this fresh CI device,
+        # before the independent ordinary native tests. No external resource.
+        if installed():
+            remove()
+        require(not installed(), 'probe application cleanup failed')
+    print(f'BT_SHARED_D1_PLATFORM_HANDOFF_PASS: {platform}; no server or booking', flush=True)
 
 
 def self_test():
@@ -403,6 +455,15 @@ def self_test():
         except RuntimeError:
             continue
         raise AssertionError('invalid evidence accepted')
+    probe = good.replace('BT_SHARED_D1_DRIVER_RESULT', 'BT_SHARED_D1_PROBE_RESULT')
+    require(driver_pid(probe, nonce, 'android', 'create', probe=True) == '42',
+            'valid probe rejected')
+    for evidence, is_probe in ((probe, False), (good, True)):
+        try:
+            driver_pid(evidence, nonce, 'android', 'create', probe=is_probe)
+        except GuardError:
+            continue
+        raise AssertionError('probe and booking evidence confused')
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         head = 'a' * 40
@@ -465,6 +526,8 @@ if __name__ == '__main__':
     try:
         if sys.argv[1:] == ['--self-test']:
             self_test()
+        elif len(sys.argv) == 3 and sys.argv[1] == '--probe-platform':
+            probe_platform(sys.argv[2])
         elif len(sys.argv) == 3 and sys.argv[1] == '--prepare':
             prepare(Path(sys.argv[2]))
         elif len(sys.argv) == 4 and sys.argv[1] == '--prepare-platform':

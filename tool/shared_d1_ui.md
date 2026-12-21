@@ -74,8 +74,16 @@ run `--prepare-platform android` or `--prepare-platform ios` with a fresh privat
 output directory to compile the actual phase entrypoint on the corresponding
 host. These platform-only records cannot authorize the full three-phase runner;
 `BT_SHARED_D1_PLATFORM_PREPARE_PASS` is compilation evidence only. No fixture,
-app installation, or customer data is involved. A real dual-device execution
-is still required; hosted Mac Android emulator support is not assumed.
+app installation, or customer data is involved in compilation. On the already
+booted disposable CI devices, `--probe-platform android` / `ios` now exercise
+the actual prebuilt Flutter Drive handoff, atomic file delivery, nonce and
+live PID validation without any server or credential. Android runs create
+then verify with distinct PIDs and a SharedPreferences sentinel that must
+survive the replacement app. Only the ephemeral probe installation is removed
+before the independent native tests. `BT_SHARED_D1_PLATFORM_HANDOFF_PASS`
+proves device handoff only; it cannot authorize the full server scenario.
+A real dual-device execution is still required; hosted Mac Android emulator
+support is not assumed.
 
 The fixture must start with no bookings and the phases must remain within the
 same Bishkek calendar month. The UI selects the 10th to 13th of the following

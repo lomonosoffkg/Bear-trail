@@ -4,8 +4,10 @@ import 'package:integration_test/integration_test_driver.dart';
 
 Future<void> main() => integrationDriver(
   responseDataCallback: (data) async {
+    final probe = data?['probe'] == true;
     if (data == null ||
-        data.length != 4 ||
+        data.length != (probe ? 5 : 4) ||
+        (!probe && data.containsKey('probe')) ||
         data['nonce'] is! String ||
         !RegExp(r'^[0-9a-f]{32}$').hasMatch(data['nonce'] as String) ||
         data['pid'] is! int ||
@@ -15,8 +17,11 @@ Future<void> main() => integrationDriver(
             (data['platform'] == 'ios' && data['phase'] == 'cancel'))) {
       throw StateError('invalid_shared_d1_driver_evidence');
     }
+    final marker = probe
+        ? 'BT_SHARED_D1_PROBE_RESULT'
+        : 'BT_SHARED_D1_DRIVER_RESULT';
     stdout.writeln(
-      'BT_SHARED_D1_DRIVER_RESULT: ${data['nonce']} '
+      '$marker: ${data['nonce']} '
       '${data['platform']} ${data['phase']} pid=${data['pid']}',
     );
   },

@@ -121,6 +121,18 @@ jobs:
             xcrun simctl boot "$bt_booking_udid"
           fi
           xcrun simctl bootstatus "$bt_booking_udid" -b 2>&1 | tee "$RUNNER_TEMP/booking-flow/boot.log"
+      - name: Exercise prebuilt iOS device handoff without a server
+        id: shared_d1_handoff
+        if: steps.shared_d1_preflight.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 16
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+          BT_SHARED_D1_PREPARED_DIR: ${{ runner.temp }}/shared-d1-ios-preflight
+        run: |
+          set -euo pipefail
+          BT_SHARED_D1_IOS_UDID="$BT_BOOKING_UDID" python3 tool/shared_d1_device_runner.py --probe-platform ios
       - name: Book, cancel and rebook using the real demo app
         timeout-minutes: 45
         shell: bash
@@ -223,9 +235,9 @@ jobs:
           git diff --exit-code -- pubspec.yaml pubspec.lock
           printf '### iOS cold session probe\n\nTen distinct process IDs, same installed app and data container, verified login, restore, logout, guest restart, interrupted activation, blocked-record cleanup, and interrupted token rotation before reply. Simulated a lost booking response, confirmed read-only recovery after a cold launch, and checked acknowledgement on a further restart. Synthetic identity only.\n' >> "$GITHUB_STEP_SUMMARY"
       - name: Enforce shared D1 preflight result
-        if: always() && steps.shared_d1_preflight.outcome == 'failure'
+        if: always() && (steps.shared_d1_preflight.outcome == 'failure' || steps.shared_d1_handoff.outcome == 'failure')
         run: |
-          echo '::error::Shared D1 iOS compile preflight failed; inspect fixed diagnostic above'
+          echo '::error::Shared D1 iOS preflight or device handoff failed; inspect fixed diagnostic above'
           exit 1
       - name: Collect failure evidence from the disposable simulator
         if: failure() && env.BT_BOOKING_UDID != ''

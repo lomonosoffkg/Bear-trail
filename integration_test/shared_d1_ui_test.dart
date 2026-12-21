@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:bear_trail/core/engine.dart';
@@ -50,6 +51,36 @@ void main() {
     }
     final SharedD1Fixture fixture;
     try {
+      // Explicit, exact, credential-free handoff probe. Its distinct driver
+      // evidence cannot satisfy the server orchestrator's booking marker.
+      if (await manifest.length() <= 256 &&
+          await manifest.readAsString() ==
+              jsonEncode({
+                'fixture': 'beartrail-device-handoff-probe-v1',
+                'nonce': nonce,
+                'phase': phase,
+              })) {
+        final prefs = SharedPreferencesAsync();
+        const key = 'shared-d1-handoff-probe';
+        if (phase == 'create') {
+          expect(await prefs.getString(key), isNull);
+          await prefs.setString(key, 'created');
+        } else if (phase == 'verify') {
+          expect(await prefs.getString(key), 'created');
+          await prefs.remove(key);
+          expect(await prefs.getString(key), isNull);
+        } else {
+          expect(await prefs.getString(key), isNull);
+        }
+        binding.reportData = {
+          'nonce': nonce,
+          'platform': Platform.isIOS ? 'ios' : 'android',
+          'phase': phase,
+          'pid': pid,
+          'probe': true,
+        };
+        return;
+      }
       fixture = await SharedD1Fixture.fromDeviceFile(manifest);
     } finally {
       await manifest.delete();
