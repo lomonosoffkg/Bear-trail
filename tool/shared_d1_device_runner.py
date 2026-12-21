@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -15,7 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = 'kg.beartrail.bear_trail'
 IOS = 'kg.beartrail.bearTrail'
-PHASES = {('android', 'create'), ('ios', 'cancel'), ('android', 'verify')}
+PHASES = (('android', 'create'), ('ios', 'cancel'), ('android', 'verify'))
 
 
 def require(condition, message):
@@ -73,12 +74,100 @@ def driver_pid(log, nonce, platform, phase):
     return matches[0]
 
 
+def defines(phase, nonce):
+    return ['--dart-define=BEAR_CI_INTEGRATION=true', '--dart-define=BEAR_API_URL=',
+            f'--dart-define=BEAR_SHARED_D1_PHASE={phase}',
+            f'--dart-define=BEAR_SHARED_D1_NONCE={nonce}']
+
+
+def source_head():
+    head = output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'])
+    require(re.fullmatch(r'[0-9a-f]{40}', head), 'cannot verify source HEAD')
+    require(run(['git', '-C', str(ROOT), 'diff', '--quiet', 'HEAD', '--'],
+                check=False).returncode == 0, 'tracked source is not clean')
+    return head
+
+
+def prepared_binary(directory, platform, phase):
+    return directory / f'{platform}-{phase}' / (
+        'app-debug.apk' if platform == 'android' else 'Runner.app')
+
+
+def read_prepared(directory, head):
+    require(directory.is_absolute() and directory.is_dir()
+            and not directory.is_symlink()
+            and directory.stat().st_mode & 0o077 == 0, 'unsafe prepared directory')
+    plan_path = directory / 'prepared.json'
+    info = plan_path.stat()
+    require(stat.S_ISREG(info.st_mode) and not plan_path.is_symlink()
+            and info.st_mode & 0o077 == 0 and 0 < info.st_size <= 4096,
+            'unsafe preparation record')
+    plan = json.loads(plan_path.read_bytes())
+    require(plan.get('fixture') == 'beartrail-prebuilt-ui-v1'
+            and plan.get('head') == head, 'prepared source HEAD mismatch')
+    nonces = plan.get('nonces')
+    require(isinstance(nonces, dict)
+            and set(nonces) == {f'{p}-{s}' for p, s in PHASES}
+            and all(isinstance(n, str) and re.fullmatch(r'[0-9a-f]{32}', n)
+                    for n in nonces.values())
+            and len(set(nonces.values())) == len(PHASES),
+            'invalid preparation nonces')
+    for platform, phase in PHASES:
+        binary = prepared_binary(directory, platform, phase)
+        require(not binary.parent.is_symlink() and not binary.is_symlink()
+                and (binary.is_file() if platform == 'android' else binary.is_dir()),
+                'prepared application missing')
+    return nonces
+
+
+def prepare(directory):
+    # Compile before starting the server fixture. Its short-lived sessions must
+    # not spend their authenticated window waiting for SDK/Gradle/Xcode builds.
+    require(sys.platform == 'darwin'
+            and os.environ.get('BT_SHARED_D1_DISPOSABLE') == '1',
+            'preparation requires a disposable dual-platform Mac host')
+    require(directory.is_absolute(), 'absolute new preparation directory required')
+    head = source_head()
+    directory.mkdir(mode=0o700, exist_ok=False)
+    nonces = {}
+    for platform, phase in PHASES:
+        nonce = secrets.token_hex(16)
+        nonces[f'{platform}-{phase}'] = nonce
+        target = prepared_binary(directory, platform, phase)
+        target.parent.mkdir(mode=0o700)
+        android = platform == 'android'
+        command = ['flutter', 'build', 'apk' if android else 'ios',
+                   '--debug', '--no-pub', '--target', 'integration_test/shared_d1_ui_test.dart']
+        if not android:
+            command.append('--simulator')
+        print(f'BT_SHARED_D1_PREPARE_BEGIN: {platform} {phase}', flush=True)
+        # Do not expose private tool output or turn a build failure into a pass.
+        with tempfile.TemporaryFile() as log:
+            subprocess.run(command + defines(phase, nonce), cwd=ROOT, stdout=log,
+                           stderr=subprocess.STDOUT, timeout=1800, check=True)
+        if android:
+            shutil.copy2(ROOT / 'build/app/outputs/flutter-apk/app-debug.apk', target)
+        else:
+            shutil.copytree(ROOT / 'build/ios/iphonesimulator/Runner.app', target,
+                            symlinks=True)
+        print(f'BT_SHARED_D1_PREPARE_PHASE_PASS: {platform} {phase}', flush=True)
+    require(source_head() == head, 'source changed during preparation')
+    fd = os.open(directory / 'prepared.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'w') as target:
+        json.dump(dict(fixture='beartrail-prebuilt-ui-v1', head=head, nonces=nonces), target)
+    read_prepared(directory, head)
+    print('BT_SHARED_D1_PREBUILT_PREPARE_PASS: three debug variants; no device UI')
+
+
 def execute(platform, phase, manifest):
     require((platform, phase) in PHASES, 'invalid phase')
     require(os.environ.get('BT_SHARED_D1_DISPOSABLE') == '1',
             'explicit disposable emulator/simulator required')
+    directory = Path(os.environ.get('BT_SHARED_D1_PREPARED_DIR', ''))
+    nonces = read_prepared(directory, source_head())
+    binary = prepared_binary(directory, platform, phase)
+    nonce = nonces[f'{platform}-{phase}']
     raw, port = read_manifest(manifest, platform)
-    nonce = secrets.token_hex(16)
     stem = 'beartrail-shared-d1-' + nonce
     android = platform == 'android'
     if android:
@@ -156,9 +245,7 @@ def execute(platform, phase, manifest):
         args = ['flutter', 'drive', '--debug', '--keep-app-running', '--no-pub',
                 '--device-id', device, '--driver', 'tool/shared_d1_driver.dart',
                 '--target', 'integration_test/shared_d1_ui_test.dart',
-                '--dart-define=BEAR_CI_INTEGRATION=true', '--dart-define=BEAR_API_URL=',
-                f'--dart-define=BEAR_SHARED_D1_PHASE={phase}',
-                f'--dart-define=BEAR_SHARED_D1_NONCE={nonce}']
+                f'--use-application-binary={binary}'] + defines(phase, nonce)
         # Keep all Flutter output private; emit only validated non-secret evidence.
         with tempfile.TemporaryFile() as log:
             process = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
@@ -198,13 +285,59 @@ def self_test():
         except RuntimeError:
             continue
         raise AssertionError('invalid evidence accepted')
-    print('BT_SHARED_D1_DEVICE_ADAPTER_HOST_PASS: marker checks only; no device')
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        head = 'a' * 40
+        nonces = {f'{p}-{s}': f'{i:032x}' for i, (p, s) in enumerate(PHASES)}
+        plan = dict(fixture='beartrail-prebuilt-ui-v1', head=head, nonces=nonces)
+        for platform, phase in PHASES:
+            binary = prepared_binary(directory, platform, phase)
+            binary.parent.mkdir()
+            if platform == 'android':
+                binary.touch()
+            else:
+                binary.mkdir()
+        plan_path = directory / 'prepared.json'
+
+        def write_plan(value):
+            plan_path.write_text(json.dumps(value))
+            plan_path.chmod(0o600)
+
+        write_plan(plan)
+        require(read_prepared(directory, head) == nonces, 'valid preparation rejected')
+        for invalid in (dict(plan, head='b' * 40),
+                        dict(plan, nonces={k: 'a' * 32 for k in nonces})):
+            write_plan(invalid)
+            try:
+                read_prepared(directory, head)
+            except RuntimeError:
+                continue
+            raise AssertionError('invalid preparation accepted')
+        write_plan(plan)
+        plan_path.chmod(0o644)
+        try:
+            read_prepared(directory, head)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('public preparation record accepted')
+        write_plan(plan)
+        prepared_binary(directory, 'android', 'verify').unlink()
+        try:
+            read_prepared(directory, head)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('missing prepared application accepted')
+    print('BT_SHARED_D1_DEVICE_ADAPTER_HOST_PASS: marker and preparation checks; no device')
 
 
 if __name__ == '__main__':
     try:
         if sys.argv[1:] == ['--self-test']:
             self_test()
+        elif len(sys.argv) == 3 and sys.argv[1] == '--prepare':
+            prepare(Path(sys.argv[2]))
         else:
             require(len(sys.argv) == 4, 'expected platform phase manifest')
             execute(sys.argv[1], sys.argv[2], Path(sys.argv[3]))

@@ -19,6 +19,26 @@ The orchestrator must keep the same fixture process alive across these phases:
 
 Every phase requires `BEAR_CI_INTEGRATION=true`, an empty `BEAR_API_URL`,
 and `BEAR_SHARED_D1_PHASE` set to the phase name. No credentials in defines.
+Before starting the server fixture, use the same isolated checkout on a
+disposable Mac with both SDKs available. Run the existing dependency setup
+(including the iOS booking workflow's Flutter readiness fix), then:
+
+```sh
+export BT_SHARED_D1_DISPOSABLE=1
+python3 tool/shared_d1_device_runner.py --prepare /absolute/new/private/phase-builds
+export BT_SHARED_D1_PREPARED_DIR=/absolute/new/private/phase-builds
+```
+
+Preparation builds and keeps three separate debug variants (Android create,
+iOS cancel, Android verify), each with its own nonce, without a server
+manifest. It records the clean source HEAD, and the private preparation
+directory must be new. Start the local D1 fixture only after
+`BT_SHARED_D1_PREBUILT_PREPARE_PASS`. The adapter requires that record and
+passes the saved application binary to Flutter Drive instead of rebuilding
+while the short-lived synthetic sessions are active. No commercial session
+policy is changed. A failed preparation leaves no usable record; start with
+a new private directory. Do not upload this directory or any fixture manifest.
+
 Use the executable `tool/shared_d1_device_runner.py` as the server
 orchestrator's `--device-runner`. It requires already booted disposable
 emulators/simulators, `BT_SHARED_D1_DISPOSABLE=1`,
@@ -27,7 +47,7 @@ emulators/simulators, `BT_SHARED_D1_DISPOSABLE=1`,
 driver: Flutter 3.38.9's ordinary `flutter test` device cleanup uninstalls
 the app and would erase Android session state before verify.
 
-Each phase generates a fresh non-secret nonce. The running app writes a
+Each prepared phase has its own non-secret nonce. The running app writes a
 readiness file containing its PID in its cache/tmp. The adapter checks that
 PID against the selected emulator/simulator, then atomically injects
 `beartrail-shared-d1-<nonce>.json` with mode 0600. The app consumes it after
@@ -39,7 +59,8 @@ stdout. Existing installed apps in create/cancel cause refusal. No public
 endpoint or certificate bypass is supported.
 
 The host self-test (`python3 tool/shared_d1_device_runner.py --self-test`)
-checks marker parsing only. This adapter still needs a real dual-device
+checks marker parsing and rejects invalid preparation records (wrong HEAD,
+duplicate nonce, unsafe file mode, missing binary). It does not build an app. This adapter still needs a real dual-device
 execution; hosted Mac Android emulator support is not assumed.
 
 The fixture must start with no bookings and the phases must remain within the
