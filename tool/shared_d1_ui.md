@@ -19,14 +19,28 @@ The orchestrator must keep the same fixture process alive across these phases:
 
 Every phase requires `BEAR_CI_INTEGRATION=true`, an empty `BEAR_API_URL`,
 and `BEAR_SHARED_D1_PHASE` set to the phase name. No credentials in defines.
-Place the role manifest at `beartrail-shared-d1.json` inside the app's
-`Directory.systemTemp` (Android cache or iOS simulator tmp) immediately before
-each phase, mode 0600. It is consumed after parsing. Reinject the Android
-manifest for verify, without clearing secure storage or preferences. Forward
-only the fixture's native loopback TLS port via the disposable emulator
-transport; do not expose it publicly or disable certificate verification.
-On iOS, use the simulator's host loopback. Do not record manifests in logs or
-artifacts; clean them and the forwarding rules on runner exit.
+Use the executable `tool/shared_d1_device_runner.py` as the server
+orchestrator's `--device-runner`. It requires already booted disposable
+emulators/simulators, `BT_SHARED_D1_DISPOSABLE=1`,
+`BT_SHARED_D1_ANDROID_SERIAL` and `BT_SHARED_D1_IOS_UDID`. It uses
+`flutter drive --debug --keep-app-running` with a dedicated integration
+driver: Flutter 3.38.9's ordinary `flutter test` device cleanup uninstalls
+the app and would erase Android session state before verify.
+
+Each phase generates a fresh non-secret nonce. The running app writes a
+readiness file containing its PID in its cache/tmp. The adapter checks that
+PID against the selected emulator/simulator, then atomically injects
+`beartrail-shared-d1-<nonce>.json` with mode 0600. The app consumes it after
+parsing. The host verifies the integration driver's successful response and
+the same live device PID before reporting pass. It stops only the test app,
+retains its data across Android phases, and removes its own temporary
+manifest and adb reverse mapping. No credentials are passed in defines or
+stdout. Existing installed apps in create/cancel cause refusal. No public
+endpoint or certificate bypass is supported.
+
+The host self-test (`python3 tool/shared_d1_device_runner.py --self-test`)
+checks marker parsing only. This adapter still needs a real dual-device
+execution; hosted Mac Android emulator support is not assumed.
 
 The fixture must start with no bookings and the phases must remain within the
 same Bishkek calendar month. The UI selects the 10th to 13th of the following

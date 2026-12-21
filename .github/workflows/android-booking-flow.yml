@@ -49,6 +49,8 @@ jobs:
             exit 1
           fi
       - run: flutter analyze --no-pub integration_test
+      - run: flutter analyze --no-pub tool/shared_d1_driver.dart
+      - run: python3 tool/shared_d1_device_runner.py --self-test
       - run: flutter analyze --no-pub tool/cold_session_probe.dart
       - name: Enable KVM in the disposable runner
         shell: bash
