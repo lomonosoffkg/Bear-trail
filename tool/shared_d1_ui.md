@@ -97,3 +97,15 @@ executions. The orchestrator must independently check the same booking ID
 from the web UI and retain the process IDs. Ordinary standalone native CI does
 not launch this external-fixture test. No marker may be inferred from analysis,
 format checks, host unit tests, or the previous per-device fixture.
+
+## Device handoff failure diagnostics
+
+CI 50769078185 returned RuntimeError before Android handoff; CI 50769078062
+returned TimeoutExpired after simulator boot/migration. Neither passed the
+handoff. The adapter now reports fixed stage markers for device validation,
+Drive startup, readiness file/PID, manifest delivery and exit. A simulator
+command has a bounded 60-second timeout (other commands remain 20 seconds).
+Only fixed categories from captured output are emitted for a credential-free
+probe failure; never emit raw logs, paths, service URLs or exception contents.
+Cleanup still runs and cannot replace an earlier error. The actual cause of
+missing Android readiness or the exact timed-out iOS command requires new CI.

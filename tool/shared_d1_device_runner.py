@@ -50,7 +50,18 @@ def read_manifest(path, platform):
 
 
 def run(args, *, data=None, check=True):
-    result = subprocess.run(args, input=data, capture_output=True, timeout=20)
+    # Simulator services can take longer immediately after boot/migration.
+    # Keep a finite command budget and never print arbitrary arguments/output.
+    simulator = args[:2] == ['xcrun', 'simctl']
+    timeout = 60 if simulator else 20
+    try:
+        result = subprocess.run(args, input=data, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if simulator:
+            operation = args[2]
+            if operation in ('list', 'get_app_container', 'terminate', 'uninstall'):
+                print(f'BT_SHARED_D1_SIMCTL_TIMEOUT: {operation}', file=sys.stderr, flush=True)
+        raise
     if check:
         require(result.returncode == 0, 'device command failed')
     return result
@@ -78,6 +89,22 @@ def driver_pid(log, nonce, platform, phase, *, probe=False):
                if (m := re.fullmatch(pattern, line.strip()))]
     require(len(matches) == 1, 'missing or duplicate driver result')
     return matches[0]
+
+
+def probe_log_categories(log):
+    # Emit fixed categories only. Even this credential-free probe may have
+    # VM service URLs or private runner paths in Flutter's captured output.
+    patterns = (
+        ('manifest_wait', 'shared_d1_manifest_not_delivered'),
+        ('driver_extension_wait', 'Flutter Driver extension is taking a long time'),
+        ('driver_connected', 'Connected to Flutter application.'),
+        ('driver_health', 'Flutter application health check failed'),
+        ('test_failure', 'Some tests failed'),
+        ('install_failure', 'Error installing'),
+        ('launch_failure', 'Error launching application'),
+        ('left_running', 'Leaving the application running.'),
+    )
+    return tuple(label for label, fragment in patterns if fragment in log)
 
 
 def defines(phase, nonce):
@@ -281,6 +308,7 @@ def execute(platform, phase, manifest=None, *, probe=False):
         raw, port = read_manifest(manifest, platform)
     stem = 'beartrail-shared-d1-' + nonce
     android = platform == 'android'
+    print(f'BT_SHARED_D1_HANDOFF_BEGIN: {platform} {phase}', flush=True)
     if android:
         serial = os.environ.get('BT_SHARED_D1_ANDROID_SERIAL', '')
         require(re.fullmatch(r'emulator-[0-9]+', serial), 'not an Android emulator')
@@ -355,6 +383,7 @@ def execute(platform, phase, manifest=None, *, probe=False):
                     (folder / f'{stem}.{ext}').unlink(missing_ok=True)
 
     try:
+        print(f'BT_SHARED_D1_DEVICE_CHECK_PASS: {platform} {phase}', flush=True)
         args = ['flutter', 'drive', '--debug', '--keep-app-running', '--no-pub',
                 '--device-id', device, '--driver', 'tool/shared_d1_driver.dart',
                 '--target', 'integration_test/shared_d1_ui_test.dart',
@@ -365,25 +394,52 @@ def execute(platform, phase, manifest=None, *, probe=False):
                                        start_new_session=True)
             try:
                 deadline = time.monotonic() + 780
+                print('BT_SHARED_D1_DRIVE_STARTED', flush=True)
+                saw_ready = False
                 while time.monotonic() < deadline and process.poll() is None:
                     pid = read_ready()
-                    if re.fullmatch(r'[1-9][0-9]*', pid) and same_pid(pid):
-                        break
+                    if re.fullmatch(r'[1-9][0-9]*', pid):
+                        if not saw_ready:
+                            print('BT_SHARED_D1_READY_FILE_SEEN', flush=True)
+                            saw_ready = True
+                        if same_pid(pid):
+                            break
                     time.sleep(0.5)
                 else:
-                    raise RuntimeError('device readiness not received')
+                    code = process.poll()
+                    print(f'BT_SHARED_D1_READY_FAIL: seen={int(saw_ready)} exit={code}',
+                          file=sys.stderr, flush=True)
+                    raise GuardError('device readiness not received')
+                print('BT_SHARED_D1_READY_PID_PASS', flush=True)
                 inject()
+                print('BT_SHARED_D1_MANIFEST_DELIVERED', flush=True)
                 remaining = deadline - time.monotonic()
                 require(remaining > 0, 'device phase timed out')
-                require(process.wait(timeout=remaining) == 0, 'Flutter drive failed')
+                code = process.wait(timeout=remaining)
+                print(f'BT_SHARED_D1_DRIVE_EXIT: {code}', flush=True)
+                require(code == 0, 'Flutter drive failed')
                 log.seek(0)
                 result = driver_pid(log.read().decode(errors='replace'), nonce, platform, phase,
                                     probe=probe)
                 require(result == pid and same_pid(pid), 'device PID evidence mismatch')
+            except Exception:
+                if probe:
+                    log.seek(0)
+                    captured = log.read().decode(errors='replace')
+                    for category in probe_log_categories(captured):
+                        print(f'BT_SHARED_D1_PROBE_DIAG: {category}', file=sys.stderr, flush=True)
+                raise
             finally:
                 stop_drive(process)
     finally:
-        cleanup()
+        # Cleanup must still run, but must not hide the original failure.
+        failed = sys.exc_info()[0] is not None
+        try:
+            cleanup()
+        except Exception:
+            print('BT_SHARED_D1_DEVICE_CLEANUP_FAIL', file=sys.stderr, flush=True)
+            if not failed:
+                raise
     if probe:
         print(f'BT_SHARED_D1_HANDOFF_PROBE_PASS: {platform} {phase} pid={pid}', flush=True)
     else:
@@ -431,6 +487,11 @@ def probe_platform(platform):
 
 
 def self_test():
+    require(probe_log_categories('private/path\nshared_d1_manifest_not_delivered\n'
+                                 'Connected to Flutter application.') ==
+            ('manifest_wait', 'driver_connected'), 'probe diagnostic classification failed')
+    require(probe_log_categories('https://127.0.0.1:1234/private-value') == (),
+            'arbitrary diagnostic output accepted')
     validate_generated_changes(b'')
     for path in IOS_GENERATED_PATHS:
         validate_generated_changes(b'M\x00' + path + b'\x00')
