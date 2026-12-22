@@ -33,6 +33,7 @@ class Fixture implements Gateway {
   static final successorToken = List.filled(64, 'b').join();
   String currentToken = token;
   int rotations = 0;
+  int legacyAvailabilityCalls = 0;
   static const daily = 1050025;
   static const total = daily * 3;
   final actions = <String>[];
@@ -90,6 +91,7 @@ class Fixture implements Gateway {
               : null,
         };
       case 'availability':
+        legacyAvailabilityCalls++;
         return {'ranges': <Json>[]};
       default:
         fail('Unexpected legacy gateway action: $action');
@@ -548,6 +550,7 @@ void main() {
       DateTime.utc(today.year, today.month + 1, 13),
     );
     await helpers.openFirstCar(tester, store);
+    expect(fixture.legacyAvailabilityCalls, 0);
     final blockedDay = TrailEngine.dateKey(
       DateTime.utc(today.year, today.month + 1, 8),
     );
@@ -600,6 +603,7 @@ void main() {
     expect(find.text(store.t('booked')), findsOneWidget);
     await tester.tap(find.text(store.t('quoteResultSeen')));
     await helpers.waitUntil(tester, () => !store.busy);
+    expect(fixture.legacyAvailabilityCalls, 0);
     debugPrint('BT_QUOTED_FLOW: exact server quote accepted and reserved');
 
     // The production screen uses a Material AppBar on both platforms.

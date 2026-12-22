@@ -317,20 +317,25 @@ class VehicleView extends StatefulWidget {
 }
 
 class _VehicleViewState extends State<VehicleView> {
-  late Future<Json> availability;
+  Future<Json>? _legacyAvailability;
   DateTimeRange? dates;
   String? mode;
   final selectedExtras = <String>{};
 
-  @override
-  void initState() {
-    super.initState();
-    availability = widget.store.availability(widget.id);
+  // A signed-in quoted client loads inventory through getRentalCalendar.
+  // Starting a second, legacy request here can fail before the next frame
+  // subscribes to it, especially on the refresh after acknowledgement.
+  Future<Json>? _availabilityFor(bool sharedCalendar) {
+    if (sharedCalendar) {
+      _legacyAvailability = null;
+      return null;
+    }
+    return _legacyAvailability ??= widget.store.availability(widget.id);
   }
 
   void reload() {
     setState(() {
-      availability = widget.store.availability(widget.id);
+      _legacyAvailability = null;
     });
   }
 
@@ -354,6 +359,7 @@ class _VehicleViewState extends State<VehicleView> {
       ].where((key) => s.settings[key] == true).toList();
       final option = modes.contains(mode) ? mode : modes.firstOrNull;
       final range = dates;
+      final sharedCalendar = s.quotedRecoveryAvailable;
       final extras = (s.state?['extras'] as Map? ?? {}).entries
           .where((entry) => entry.value['active'] == true && TrailEngine.extraForCar(entry.value, widget.id)).toList();
       final selected = extras.where((entry) => selectedExtras.contains(entry.key)).toList();
@@ -414,9 +420,8 @@ class _VehicleViewState extends State<VehicleView> {
                   SectionTitle(t('av')),
                   const SizedBox(height: 10),
                   FutureBuilder<Json>(
-                    future: availability,
+                    future: _availabilityFor(sharedCalendar),
                     builder: (context, snapshot) {
-                      final sharedCalendar = s.quotedRecoveryAvailable;
                       if (!sharedCalendar &&
                           snapshot.connectionState != ConnectionState.done) {
                         return const LinearProgressIndicator();
@@ -604,7 +609,7 @@ class _VehicleViewState extends State<VehicleView> {
                                 if (s.error == 'datesTaken') {
                                   setState(() {
                                     dates = null;
-                                    availability = s.availability(widget.id);
+                                    _legacyAvailability = null;
                                   });
                                 }
                                 return;
