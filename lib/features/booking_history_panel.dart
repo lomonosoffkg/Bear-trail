@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/booking_history.dart';
@@ -29,7 +31,7 @@ class _HistoryPage extends StatefulWidget {
   State<_HistoryPage> createState() => _HistoryPageState();
 }
 
-class _HistoryPageState extends State<_HistoryPage> {
+class _HistoryPageState extends State<_HistoryPage> with WidgetsBindingObserver {
   BookingJson? page;
   bool loading = false;
   bool failed = false;
@@ -37,6 +39,90 @@ class _HistoryPageState extends State<_HistoryPage> {
   String? selectedId;
   bool operationBusy = false;
   bool operationFailed = false;
+
+  // Keep the cursor that produced this page, not the cursor for its successor.
+  BookingJson? _cursor;
+  Timer? _refreshTimer;
+  bool _visible = false;
+  bool _resumed = false;
+  bool _refreshing = false;
+  bool _refreshPending = false;
+  int _revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _resumed = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.of(context);
+    if (_visible == visible) return;
+    _visible = visible;
+    _scheduleRefresh(immediate: visible);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_resumed == resumed) return;
+    _resumed = resumed;
+    _scheduleRefresh(immediate: resumed);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  bool get _canRefresh => mounted && _visible && _resumed && current &&
+      page != null && !loading && cancellation == null && !operationBusy;
+
+  void _scheduleRefresh({bool immediate = false}) {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+    if (!_canRefresh) {
+      // Invalidate any read started before navigation, pause or selection.
+      _revision++;
+      _refreshPending = false;
+      return;
+    }
+    _refreshPending = _refreshPending || immediate;
+    if (_refreshing) return;
+    _refreshTimer = Timer(
+      _refreshPending ? Duration.zero : const Duration(seconds: 30),
+      _refresh,
+    );
+  }
+
+  Future<void> _refresh() async {
+    if (!_canRefresh || _refreshing) return;
+    _refreshPending = false;
+    _refreshing = true;
+    final revision = _revision;
+    try {
+      final result = await widget.store.loadBookingHistory(
+        widget.session, cursor: _cursor,
+      );
+      if (_canRefresh && revision == _revision) {
+        setState(() {
+          page = result;
+          failed = false;
+        });
+      }
+    } catch (_) {
+      // Keep the last verified page visible while the service is unavailable.
+      if (_canRefresh && revision == _revision) setState(() { failed = true; });
+    } finally {
+      _refreshing = false;
+      if (mounted) _scheduleRefresh();
+    }
+  }
 
   void select(BookingJson row) {
     if (!current || loading || operationBusy || cancellation != null) return;
@@ -53,6 +139,7 @@ class _HistoryPageState extends State<_HistoryPage> {
         selectedId = id;
         operationFailed = false;
       });
+      _scheduleRefresh();
     } catch (_) {
       selectionLifetime = null;
       setState(() { failed = true; });
@@ -69,6 +156,7 @@ class _HistoryPageState extends State<_HistoryPage> {
       selectedId = null;
       operationFailed = false;
     });
+    _scheduleRefresh(immediate: true);
   }
 
   Future<void> operate({required bool confirm}) async {
@@ -116,12 +204,16 @@ class _HistoryPageState extends State<_HistoryPage> {
       failed = false;
       page = null;
     });
+    _scheduleRefresh();
     try {
       final result = await widget.store.loadBookingHistory(
         widget.session, cursor: cursor,
       );
       if (!mounted || !current) return;
-      setState(() { page = result; });
+      setState(() {
+        _cursor = cursor;
+        page = result;
+      });
     } catch (_) {
       if (!mounted || !current) return;
       setState(() { failed = true; });
@@ -130,6 +222,7 @@ class _HistoryPageState extends State<_HistoryPage> {
         setState(() {
           loading = false;
         });
+        _scheduleRefresh();
       }
     }
   }

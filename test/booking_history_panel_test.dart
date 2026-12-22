@@ -67,8 +67,68 @@ Future<void> login(TrailStore store) async {
 }
 
 void main() {
+  testWidgets('loaded history follows web changes only while foregrounded',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final actions = <String>[];
+    final stale = Completer<BookingJson>();
+    final store = fixture((action, input) async {
+      actions.add(action);
+      if (actions.length == 1) return {'rows': [], 'nextCursor': null};
+      if (actions.length == 3) return stale.future;
+      final cancelled = actions.length > 3;
+      return {
+        'rows': [
+          {
+            ...row(0), 'platform': 'web',
+            if (cancelled) ...{'status': 'cancelled', 'cancelledAt': 1800000000000},
+          },
+        ],
+        'nextCursor': null,
+      };
+    });
+    addTearDown(store.dispose);
+    await login(store);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: BookingHistoryPanel(store: store),
+    )));
+    const interval = Duration(seconds: 30);
+    await tester.pump(interval);
+    expect(actions, isEmpty);
+    await tester.tap(find.byKey(const Key('history-load')));
+    await tester.pumpAndSettle();
+    expect(actions, ['listReservations']);
+    await tester.pump(interval);
+    await tester.pumpAndSettle();
+    expect(find.text('car-0'), findsOneWidget);
+    expect(find.textContaining(store.t('pending')), findsOneWidget);
+
+    // A slow read from before the pause cannot replace the resumed view.
+    await tester.pump(interval);
+    await tester.pump(interval);
+    expect(actions, hasLength(3));
+    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+    lifecycle(AppLifecycleState.inactive);
+    lifecycle(AppLifecycleState.hidden);
+    lifecycle(AppLifecycleState.paused);
+    stale.complete({'rows': [row(1)], 'nextCursor': null});
+    await tester.pump(const Duration(minutes: 2));
+    expect(actions, hasLength(3));
+    lifecycle(AppLifecycleState.hidden);
+    lifecycle(AppLifecycleState.inactive);
+    lifecycle(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(actions, List.filled(4, 'listReservations'));
+    expect(find.text('car-1'), findsNothing);
+    expect(find.textContaining(store.t('cancelled')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 2));
+    expect(actions, hasLength(4));
+  });
+
   testWidgets('history cancellation requires explicit confirmation and reconciles lost reply',
       (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final actions = <String>[];
     var cancelled = false;
     final store = fixture((action, input) async {
@@ -100,6 +160,7 @@ void main() {
     }
     await tap('history-load');
     await tap('history-select-fixture-00');
+    await tester.pump(const Duration(minutes: 1));
     expect(actions, ['listReservations']);
     expect(find.byKey(const Key('history-confirm-cancel')), findsNothing);
     await tap('history-inspect');
@@ -151,6 +212,7 @@ void main() {
   });
 
   testWidgets('read-only paging and logout clear history', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final actions = <String>[];
     final store = fixture((action, input) async {
       actions.add(action);
@@ -176,6 +238,11 @@ void main() {
     expect(find.text('car-0'), findsNothing);
     expect(find.text('car-20'), findsOneWidget);
     expect(actions, ['listReservations', 'listReservations']);
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpAndSettle();
+    expect(actions, List.filled(3, 'listReservations'));
+    expect(find.text('car-20'), findsOneWidget);
+    expect(find.text('car-0'), findsNothing);
     expect(await store.logout(), isTrue);
     await tester.pumpAndSettle();
     expect(find.text('car-20'), findsNothing);
