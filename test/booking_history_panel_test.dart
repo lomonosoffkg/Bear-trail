@@ -117,6 +117,7 @@ void main() {
     lifecycle(AppLifecycleState.hidden);
     lifecycle(AppLifecycleState.inactive);
     lifecycle(AppLifecycleState.resumed);
+    await tester.pump();
     await tester.pumpAndSettle();
     expect(actions, List.filled(4, 'listReservations'));
     expect(find.text('car-1'), findsNothing);

@@ -94,10 +94,11 @@ class _HistoryPageState extends State<_HistoryPage> with WidgetsBindingObserver 
     }
     _refreshPending = _refreshPending || immediate;
     if (_refreshing) return;
-    _refreshTimer = Timer(
-      _refreshPending ? Duration.zero : const Duration(seconds: 30),
-      _refresh,
-    );
+    if (_refreshPending) {
+      unawaited(_refresh());
+    } else {
+      _refreshTimer = Timer(const Duration(seconds: 30), _refresh);
+    }
   }
 
   Future<void> _refresh() async {

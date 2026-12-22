@@ -1,0 +1,100 @@
+name: Android Flutter Drive, local Chrome and simulated iOS client
+
+on:
+  push:
+    branches: ['check/quoted-calendar-83ff4f42']
+    paths:
+      - 'tool/android_loopback_booking.py'
+      - '.github/workflows/android-loopback-booking.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-loopback-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check public fixture, read-only browser and host
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:?}" = github-hosted
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          printf 'BT_TEST_CHROME=%s\n' "$chrome" >> "$GITHUB_ENV"
+          python3 tool/shared_d1_device_runner.py --self-test
+          python3 -u tool/android_loopback_booking.py --self-test
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          cache: false
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Prepare two independent debug binaries on this runner
+        timeout-minutes: 22
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub tool/shared_d1_driver.dart integration_test/shared_d1_ui_test.dart
+          python3 tool/shared_d1_device_runner.py --prepare-platform android "$RUNNER_TEMP/bt-android-prepared"
+          git diff --quiet HEAD --
+      - name: Prepare the disposable runner for the Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          if command -v setfacl >/dev/null; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          else
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          test -r /dev/kvm
+          test -w /dev/kvm
+          cat > "$RUNNER_TEMP/bt-android-drive.sh" <<'BASH'
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          test "$ANDROID_SERIAL" = emulator-5554
+          test "$(adb -s "$ANDROID_SERIAL" shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          test "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          export BT_SHARED_D1_DISPOSABLE=1
+          export BT_SHARED_D1_ANDROID_SERIAL="$ANDROID_SERIAL"
+          export BT_SHARED_D1_PREPARED_DIR="$RUNNER_TEMP/bt-android-prepared"
+          python3 -u tool/android_loopback_booking.py --device
+          BASH
+          bash -n "$RUNNER_TEMP/bt-android-drive.sh"
+      - name: Create, observe, cancel by HTTPS and verify on Android after restart
+        timeout-minutes: 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          ram-size: 2048M
+          avd-name: bt-android-loopback
+          force-avd-creation: true
+          emulator-port: 5554
+          emulator-boot-timeout: 600
+          disable-animations: true
+          enable-hw-keyboard: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -wipe-data -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash "$RUNNER_TEMP/bt-android-drive.sh"
