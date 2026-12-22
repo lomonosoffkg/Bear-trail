@@ -1,0 +1,177 @@
+name: Loopback booking contract on Android, iOS and browser
+
+on:
+  push:
+    branches: ['check/quoted-calendar-83ff4f42']
+    paths:
+      - 'tool/loopback_booking_check.py'
+      - '.github/workflows/loopback-booking.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loopback-booking-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  booking:
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test the isolated HTTPS booking contract and locate Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:?}" = github-hosted
+          python3 tool/loopback_booking_check.py --self-test
+          chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+          test -x "$chrome"
+          printf 'BT_TEST_CHROME=%s\n' "$chrome" >> "$GITHUB_ENV"
+      - name: Check standard Intel host and Android acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          xcodebuild -version
+          df -h /
+          "${ANDROID_HOME:?}/emulator/emulator" -accel-check
+          echo 'BT_SHARED_D1_HOST_ACCEL_PASS'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          # This job patches only its disposable Flutter SDK. Never cache it.
+          cache: false
+      - name: Backport upstream Flutter iOS log readiness fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${FLUTTER_ROOT:?Flutter action did not set FLUTTER_ROOT}"
+          source="$sdk/packages/flutter_tools/lib/src/ios/simulators.dart"
+          # flutter/flutter#181771, fixed by #193142 (c3ed85ef987759ee54a6bce275490cde2a238dc1).
+          # Adapted only to the older 3.38.9 source layout; no app changes.
+          test "$(git hash-object "$source")" = "3de57fe78fa83e7fadc8a6d891a787f55227d386"
+          patch="$GITHUB_WORKSPACE/.github/patches/flutter-3.38.9-ios-log-ready.patch"
+          git -C "$sdk" apply --check "$patch"
+          git -C "$sdk" apply "$patch"
+          git -C "$sdk" diff --check -- packages/flutter_tools/lib/src/ios/simulators.dart
+          # Flutter 3.38.9 shared.sh keys its tool snapshot on SDK HEAD, not
+          # source changes. Move the stock snapshot aside to force recompilation.
+          mkdir -p "$RUNNER_TEMP/flutter-stock-tool"
+          for file in flutter_tools.snapshot flutter_tools.stamp; do
+            if [ -f "$sdk/bin/cache/$file" ]; then
+              mv "$sdk/bin/cache/$file" "$RUNNER_TEMP/flutter-stock-tool/$file"
+            fi
+          done
+          flutter --version
+          test -s "$sdk/bin/cache/flutter_tools.snapshot"
+          test -s "$sdk/bin/cache/flutter_tools.stamp"
+          echo "BT_FLUTTER_IOS_LOG_READY_BACKPORT_APPLIED"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - run: flutter pub get --enforce-lockfile
+      - name: Prepare all three debug apps before starting any sessions
+        timeout-minutes: 42
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          python3 tool/shared_d1_device_runner.py --self-test
+          flutter analyze --no-pub tool/shared_d1_driver.dart
+          python3 tool/shared_d1_device_runner.py --prepare "$RUNNER_TEMP/bt-loopback-apps"
+          git diff --quiet HEAD --
+      - name: Select one shutdown iPhone simulator without booting
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/bt-dual-ios.json"
+          python3 - <<'PY' > "$RUNNER_TEMP/bt-dual-ios-selected.txt"
+          import json, os, re
+          from pathlib import Path
+          devices = json.loads((Path(os.environ['RUNNER_TEMP']) / 'bt-dual-ios.json').read_text())['devices']
+          if any(d['state'] != 'Shutdown' for runtime, entries in devices.items()
+                 if '.iOS-' in runtime for d in entries if d.get('isAvailable')):
+              raise SystemExit('iOS simulator not quiescent; controlled boot-order probe aborted')
+          candidates = []
+          for runtime, entries in devices.items():
+              if '.iOS-' not in runtime:
+                  continue
+              version = tuple(map(int, re.findall(r'\d+', runtime.split('.iOS-')[1])))
+              for device in entries:
+                  if device.get('isAvailable') and device['name'].startswith('iPhone'):
+                      candidates.append((device['state'] == 'Booted', version, device['name'], device['udid'], device['state']))
+          if not candidates:
+              raise SystemExit('No available iPhone simulator')
+          _, _, _, udid, state = max(candidates)
+          print(udid + '|' + state)
+          PY
+          IFS='|' read -r udid state < "$RUNNER_TEMP/bt-dual-ios-selected.txt"
+          test "$state" = Shutdown
+          printf 'BT_DUAL_IOS_UDID=%s\n' "$udid" >> "$GITHUB_ENV"
+          echo 'BT_SHARED_D1_HOST_IOS_SELECTED_SHUTDOWN'
+      - name: Prepare single-command dual-host probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/bt-dual-probe.sh" <<'BASH'
+          set -euo pipefail
+          test "$(adb -s emulator-5554 get-state)" = device
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          echo 'BT_SHARED_D1_HOST_ANDROID_BOOT_FIRST_PASS'
+          # Android is already ready. Boot the selected iPhone now, without
+          # stopping Android. Keep a separate finite budget for simctl.
+          python3 - <<'PY'
+          import os, subprocess
+          udid = os.environ['BT_DUAL_IOS_UDID']
+          subprocess.run(['xcrun', 'simctl', 'boot', udid], check=True, timeout=90)
+          subprocess.run(['xcrun', 'simctl', 'bootstatus', udid, '-b'], check=True, timeout=420)
+          PY
+          echo 'BT_SHARED_D1_HOST_IOS_BOOT_PASS'
+          test "$(adb -s emulator-5554 get-state)" = device
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          xcrun simctl list devices booted --json | python3 -c 'import json,os,sys; devices=json.load(sys.stdin)["devices"]; assert any(d["udid"]==os.environ["BT_DUAL_IOS_UDID"] and d["state"]=="Booted" for entries in devices.values() for d in entries)'
+          xcrun simctl getenv "$BT_DUAL_IOS_UDID" HOME >/dev/null
+          echo 'BT_SHARED_D1_DUAL_HOST_PASS: Android API 35 and iOS simultaneously responsive; no app or server'
+          cd "$GITHUB_WORKSPACE"
+          export BT_SHARED_D1_ANDROID_SERIAL=emulator-5554
+          export BT_SHARED_D1_IOS_UDID="$BT_DUAL_IOS_UDID"
+          export BT_SHARED_D1_PREPARED_DIR="$RUNNER_TEMP/bt-loopback-apps"
+          export BT_SHARED_D1_DISPOSABLE=1
+          python3 -u tool/loopback_booking_check.py --devices
+          BASH
+          bash -n "$RUNNER_TEMP/bt-dual-probe.sh"
+      - name: Boot both devices and verify one booking through creation and cancellation
+        timeout-minutes: 55
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          ram-size: 2048M
+          avd-name: beartrail-dual-host-ci
+          force-avd-creation: true
+          emulator-port: 5554
+          emulator-boot-timeout: 900
+          enable-hw-keyboard: true
+          disable-animations: true
+          emulator-options: -no-window -accel on -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash "$RUNNER_TEMP/bt-dual-probe.sh"
