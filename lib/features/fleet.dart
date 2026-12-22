@@ -679,7 +679,7 @@ class _Calendar extends StatefulWidget {
   State<_Calendar> createState() => _CalendarState();
 }
 
-class _CalendarState extends State<_Calendar> {
+class _CalendarState extends State<_Calendar> with WidgetsBindingObserver {
   final today = TrailEngine.parseDay(
     TrailEngine.dateKey(DateTime.now().toUtc().add(const Duration(hours: 6))),
   );
@@ -695,37 +695,102 @@ class _CalendarState extends State<_Calendar> {
       widget.store.isCurrentQuotedCalendar(
         widget.calendarSession, routeId: widget.routeId,
       );
-  bool get _ready => _current && !_loading && !_failed;
+  bool get _ready => _current && (!widget.sharedCalendar || _active) &&
+      !_loading && !_failed;
+
+  Timer? _refreshTimer;
+  bool _visible = false;
+  bool _resumed = false;
+  bool _active = false;
+  bool _reading = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.sharedCalendar) _showMonth(month);
+    if (!widget.sharedCalendar) return;
+    _loading = true;
+    _resumed = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+    widget.store.addListener(_syncActivity);
   }
 
-  void _showMonth(DateTime value) {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!widget.sharedCalendar) return;
+    _visible = TickerMode.of(context) && ModalRoute.isCurrentOf(context) == true;
+    _syncActivity();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    _syncActivity();
+  }
+
+  void _syncActivity() {
+    final active = _visible && _resumed && _current;
+    if (active == _active) return;
+    _active = active;
+    if (_active) {
+      _showMonth(month);
+    } else {
+      _refreshTimer?.cancel();
+      _calendarRequest++;
+    }
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    if (widget.sharedCalendar) {
+      WidgetsBinding.instance.removeObserver(this);
+      widget.store.removeListener(_syncActivity);
+    }
+    super.dispose();
+  }
+
+  void _showMonth(DateTime value, {bool background = false}) {
+    _refreshTimer?.cancel();
     final request = ++_calendarRequest;
     setState(() {
       month = value;
-      _loading = widget.sharedCalendar;
+      _loading = widget.sharedCalendar && (!background || _failed);
       _failed = false;
     });
-    if (widget.sharedCalendar) unawaited(_readMonth(value, request));
+    if (_active && !_reading) unawaited(_readMonth(value, request));
   }
 
+  bool _accept(int request) =>
+      mounted && _active && _current && request == _calendarRequest;
+
   Future<void> _readMonth(DateTime value, int request) async {
+    _reading = true;
     try {
-      final days = await widget.store.loadQuotedCalendar(
-        widget.calendarSession,
-        carId: widget.carId,
-        startDay: TrailEngine.dateKey(value),
-        endDay: TrailEngine.dateKey(DateTime.utc(value.year, value.month + 1)),
-        routeId: widget.routeId,
-      );
-      if (!mounted || request != _calendarRequest || !_current) return;
+      // A range spans at most 30 nights. Recheck its occupied months too,
+      // including dates that are no longer on the visible page.
+      final months = <DateTime>{value};
+      if (start != null) {
+        final until = end ?? start!.add(const Duration(days: 1));
+        for (var first = DateTime.utc(start!.year, start!.month);
+            first.isBefore(until);
+            first = DateTime.utc(first.year, first.month + 1)) {
+          months.add(first);
+        }
+      }
+      final days = <String, bool>{};
+      for (final first in months) {
+        final next = DateTime.utc(first.year, first.month + 1);
+        days.addAll(await widget.store.loadQuotedCalendar(
+          widget.calendarSession,
+          carId: widget.carId,
+          startDay: TrailEngine.dateKey(first),
+          endDay: TrailEngine.dateKey(next),
+          routeId: widget.routeId,
+        ));
+        if (!_accept(request)) return;
+      }
       setState(() {
-        // Only a newly validated snapshot replaces the displayed month.
-        // Previous visited months are advisory for a cross-month selection.
         _calendarDays.addAll(days);
         _loading = false;
         if (start != null &&
@@ -735,7 +800,7 @@ class _CalendarState extends State<_Calendar> {
         }
       });
     } catch (_) {
-      if (!mounted || request != _calendarRequest) return;
+      if (!_accept(request)) return;
       setState(() {
         _calendarDays.clear();
         _loading = false;
@@ -743,6 +808,18 @@ class _CalendarState extends State<_Calendar> {
         start = null;
         end = null;
       });
+    } finally {
+      _reading = false;
+      if (mounted && _active && _current) {
+        if (request != _calendarRequest) {
+          // A resume during an outstanding read queues one new snapshot.
+          unawaited(_readMonth(month, _calendarRequest));
+        } else {
+          _refreshTimer = Timer(const Duration(seconds: 30), () {
+            if (_accept(request)) _showMonth(month, background: true);
+          });
+        }
+      }
     }
   }
 
@@ -806,7 +883,7 @@ class _CalendarState extends State<_Calendar> {
                             context,
                           ).previousMonthTooltip,
                     onPressed:
-                        !_current || _loading ||
+                        !_current || _loading || _reading ||
                             (month.year == today.year && month.month == today.month)
                         ? null
                         : () => _showMonth(DateTime.utc(month.year, month.month - 1)),
@@ -820,7 +897,7 @@ class _CalendarState extends State<_Calendar> {
                         ? 'Кийинки ай'
                         : MaterialLocalizations.of(context).nextMonthTooltip,
                     onPressed:
-                        !_current || _loading ||
+                        !_current || _loading || _reading ||
                             DateTime.utc(month.year, month.month + 1)
                                 .difference(today).inDays > 395
                         ? null
@@ -881,7 +958,7 @@ class _CalendarState extends State<_Calendar> {
           child: Text(t('close')),
         ),
         FilledButton(
-          onPressed: !_ready || start == null || end == null ||
+          onPressed: !_ready || _reading || start == null || end == null ||
                   intersects(start!, end!)
               ? null
               : () => Navigator.pop(
@@ -920,7 +997,7 @@ class _CalendarState extends State<_Calendar> {
         button: true,
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: !allowed
+          onTap: !allowed || _reading
               ? null
               : () => setState(() {
                   if (closing) {

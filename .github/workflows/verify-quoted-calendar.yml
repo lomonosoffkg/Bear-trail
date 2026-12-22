@@ -11,6 +11,7 @@ permissions:
   contents: read
 jobs:
   widget:
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -25,6 +26,7 @@ jobs:
       - run: flutter analyze --no-pub lib/features/fleet.dart test/vehicle_calendar_source_test.dart integration_test/quoted_booking_flow_test.dart
       - run: flutter test --no-pub --reporter expanded
   android:
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -120,7 +122,8 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -wipe-data -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash "$RUNNER_TEMP/android-booking-flow/run.sh"
   ios:
-    runs-on: macos-26-intel
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
+    runs-on: macos-15-intel
     timeout-minutes: 65
     steps:
       - name: Record iOS simulator environment
