@@ -1,10 +1,11 @@
-name: Android Flutter Drive, local Chrome and simulated iOS client
+name: Android Flutter Drive, local Chrome and iOS session via Dart on Linux
 
 on:
   push:
     branches: ['check/quoted-calendar-83ff4f42']
     paths:
       - 'tool/android_loopback_booking.py'
+      - 'tool/ios_role_booking_check.dart'
       - '.github/workflows/android-loopback-booking.yml'
 
 permissions:
@@ -54,6 +55,8 @@ jobs:
           sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub tool/shared_d1_driver.dart integration_test/shared_d1_ui_test.dart
+          dart analyze tool/ios_role_booking_check.dart
+          python3 -u tool/android_loopback_booking.py --dart-test
           python3 tool/shared_d1_device_runner.py --prepare-platform android "$RUNNER_TEMP/bt-android-prepared"
           git diff --quiet HEAD --
       - name: Prepare the disposable runner for the Android emulator

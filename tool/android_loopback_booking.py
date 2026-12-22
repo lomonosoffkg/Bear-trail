@@ -1,6 +1,6 @@
 """Android-only Flutter Drive exercise against a local test fixture.
 
-Android runs twice on one clean emulator. A synthetic HTTPS client uses
+Android runs twice on one clean emulator. The app’s Dart client uses
 the iOS test identity between these launches. No iOS app or real site runs.
 """
 import json
@@ -176,24 +176,37 @@ def device_phase(state, root, phase):
     return pid
 
 
+def dart_cancellation(state, root):
+    # The validated synthetic manifest only travels through the subprocess pipe.
+    payload, _ = adapter.read_manifest(root / 'ios', 'ios')
+    result = subprocess.run(['dart', 'tool/ios_role_booking_check.dart'],
+                            input=payload, cwd=adapter.ROOT, capture_output=True, timeout=75)
+    check(result.returncode == 0 and b'BT_IOS_ROLE_DART_CLIENT_PASS' in result.stdout)
+    check(state.errors == 0 and state.row['status'] == 'cancelled')
+    check(state.events.count(('ios', 'cancelReservation')) == 1)
+    check(state.events.count(('ios', 'getRentalCalendar')) == 2)
+    check(state.events.count(('ios', 'listReservations')) == 2)
+    check('ios' not in state.tokens)
+    print('BT_IOS_ROLE_DART_CLIENT_PASS on host, no iOS simulator', flush=True)
+
+
 def scenario():
     with environment() as (state, root, api, web):
         first = device_phase(state, root, 'create')
         check(set(state.tokens) == {'android', 'ios'})
         booking = state.row['id']
         observe(web, booking, state.dates, 'pending')
-        simulated_ios(state, root, api, booking)
-        print('BT_ANDROID_LOOPBACK_SIMULATED_IOS_HTTP_CANCEL_PASS', flush=True)
+        dart_cancellation(state, root)
         observe(web, booking, state.dates, 'cancelled')
         second = device_phase(state, root, 'verify')
         check(first != second and not state.tokens and state.errors == 0)
         check(state.events.count(('android', 'reserveRental')) == 1)
         check(state.events.count(('ios', 'cancelReservation')) == 1)
         check(state.row['id'] == booking and state.row['status'] == 'cancelled')
-    print('BT_ANDROID_LOOPBACK_PASS Android create and restore, Chrome, simulated iOS HTTP')
+    print('BT_ANDROID_LOOPBACK_PASS Android create and restore, Chrome, Dart iOS role')
 
 
-def self_test():
+def self_test(dart=False):
     with tempfile.TemporaryFile() as log:
         check(log_stages(log) == ['empty'])
         log.write(b'private/sample shared_d1_ui_test.dart:132:7\nTrailError\n')
@@ -203,7 +216,10 @@ def self_test():
         state.rpc('android', 'quoteRental', terms)
         state.rpc('android', 'reserveRental', dict(terms, acceptedCurrency='KGS',
                                                    acceptedTotalMinor=30000))
-        simulated_ios(state, root, api, terms['id'])
+        if dart:
+            dart_cancellation(state, root)
+        else:
+            simulated_ios(state, root, api, terms['id'])
         check(state.row['status'] == 'cancelled' and state.errors == 0)
         check(set(state.tokens) == {'android'})
         check(state.events.count(('ios', 'cancelReservation')) == 1)
@@ -214,6 +230,8 @@ if __name__ == '__main__':
     try:
         if sys.argv[1:] == ['--device']:
             scenario()
+        elif sys.argv[1:] == ['--dart-test']:
+            self_test(dart=True)
         elif sys.argv[1:] == ['--self-test']:
             self_test()
         else:
