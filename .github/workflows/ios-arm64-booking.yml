@@ -1,0 +1,163 @@
+name: iOS booking and cancellation on Apple Silicon
+on:
+  push:
+    branches: ['check/quoted-calendar-83ff4f42']
+    paths:
+      - '.github/workflows/ios-arm64-booking.yml'
+      - 'tool/ios_loopback_cancel.py'
+permissions:
+  contents: read
+jobs:
+  ios:
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 70
+    # Separate disposable simulators keep Keychain and app state isolated.
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [booking, loopback]
+    steps:
+      - name: Record iOS simulator environment
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          test "$RUNNER_ARCH" = ARM64
+          echo BT_IOS_ARM64_HOST
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          # This job patches only its disposable Flutter SDK. Never cache it.
+          architecture: arm64
+          cache: false
+          pub-cache: false
+      - name: Backport upstream Flutter iOS log readiness fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${FLUTTER_ROOT:?Flutter action did not set FLUTTER_ROOT}"
+          source="$sdk/packages/flutter_tools/lib/src/ios/simulators.dart"
+          # flutter/flutter#181771, fixed by #193142 (c3ed85ef987759ee54a6bce275490cde2a238dc1).
+          # Adapted only to the older 3.38.9 source layout; no app changes.
+          test "$(git hash-object "$source")" = "3de57fe78fa83e7fadc8a6d891a787f55227d386"
+          patch="$GITHUB_WORKSPACE/.github/patches/flutter-3.38.9-ios-log-ready.patch"
+          git -C "$sdk" apply --check "$patch"
+          git -C "$sdk" apply "$patch"
+          git -C "$sdk" diff --check -- packages/flutter_tools/lib/src/ios/simulators.dart
+          # Flutter 3.38.9 shared.sh keys its tool snapshot on SDK HEAD, not
+          # source changes. Move the stock snapshot aside to force recompilation.
+          mkdir -p "$RUNNER_TEMP/flutter-stock-tool"
+          for file in flutter_tools.snapshot flutter_tools.stamp; do
+            if [ -f "$sdk/bin/cache/$file" ]; then
+              mv "$sdk/bin/cache/$file" "$RUNNER_TEMP/flutter-stock-tool/$file"
+            fi
+          done
+          flutter --version
+          test -s "$sdk/bin/cache/flutter_tools.snapshot"
+          test -s "$sdk/bin/cache/flutter_tools.stamp"
+          echo "BT_FLUTTER_IOS_LOG_READY_BACKPORT_APPLIED"
+      - run: flutter pub get --enforce-lockfile
+      - uses: actions/setup-python@v5
+        if: matrix.scenario == 'loopback'
+        with:
+          python-version: '3.12'
+      - name: Build just the iOS cancellation app from a clean worktree
+        if: matrix.scenario == 'loopback'
+        timeout-minutes: 29
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+          test -x "$chrome"
+          printf 'BT_TEST_CHROME=%s\n' "$chrome" >> "$GITHUB_ENV"
+          python3 tool/loopback_booking_check.py --self-test
+          python3 tool/shared_d1_device_runner.py --self-test
+          flutter analyze --no-pub tool/shared_d1_driver.dart
+          python3 tool/shared_d1_device_runner.py --prepare-platform ios "$RUNNER_TEMP/bt-ios-only"
+          git diff --quiet HEAD --
+      - name: Boot an available iPhone simulator
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/booking-flow"
+          xcodebuild -version | tee "$RUNNER_TEMP/booking-flow/xcode.txt"
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/booking-flow/devices.json"
+          python3 - <<'PY' > "$RUNNER_TEMP/booking-flow/selected-device.txt"
+          import json, os, re
+          from pathlib import Path
+          devices = json.loads((Path(os.environ['RUNNER_TEMP']) / 'booking-flow/devices.json').read_text())['devices']
+          candidates = []
+          for runtime, entries in devices.items():
+              if '.iOS-' not in runtime:
+                  continue
+              version = tuple(map(int, re.findall(r'\d+', runtime.split('.iOS-')[1])))
+              for device in entries:
+                  if device.get('isAvailable') and device['name'].startswith('iPhone'):
+                      candidates.append((version, device['name'], device['udid'], device['state']))
+          if not candidates:
+              raise SystemExit('No available iPhone simulator runtime is installed')
+          version, name, udid, state = max(candidates)
+          print(udid + '|' + state)
+          PY
+          IFS='|' read -r bt_booking_udid bt_booking_state < "$RUNNER_TEMP/booking-flow/selected-device.txt"
+          printf 'BT_BOOKING_UDID=%s\n' "$bt_booking_udid" >> "$GITHUB_ENV"
+          if [ "$bt_booking_state" != 'Booted' ]; then
+            xcrun simctl boot "$bt_booking_udid"
+          fi
+          xcrun simctl bootstatus "$bt_booking_udid" -b 2>&1 | tee "$RUNNER_TEMP/booking-flow/boot.log"
+      - name: Book, cancel and rebook using the real demo app
+        if: matrix.scenario == 'booking'
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Flutter 3.38.9 --timeout does not control test suite loading (12m).
+          # The 45-minute step timeout still bounds both native suites.
+          flutter test integration_test/booking_flow_test.dart \
+            --device-id "$BT_BOOKING_UDID" \
+            --no-pub --reporter expanded --ignore-timeouts \
+            --dart-define=BEAR_CI_INTEGRATION=true \
+            --dart-define=BEAR_API_URL= \
+            2>&1 | tee "$RUNNER_TEMP/booking-flow/test.log"
+          trap 'rm -f "$RUNNER_TEMP/quoted-session-tls.json"' EXIT
+          python3 tool/generate_native_ci_tls.py "$RUNNER_TEMP/quoted-session-tls.json"
+          flutter test integration_test/quoted_booking_flow_test.dart \
+            --device-id "$BT_BOOKING_UDID" \
+            --no-pub --reporter expanded --ignore-timeouts \
+            --dart-define=BEAR_CI_INTEGRATION=true \
+            --dart-define=BEAR_API_URL= \
+            --dart-define-from-file="$RUNNER_TEMP/quoted-session-tls.json" \
+            2>&1 | python3 tool/generate_native_ci_tls.py --redact "$RUNNER_TEMP/quoted-session-tls.json" | tee "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          rm -f "$RUNNER_TEMP/quoted-session-tls.json"
+          grep -Fq 'BT_NATIVE_TLS_PREFLIGHT_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_IDENTITY_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_IDENTITY_REJECTION_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_ROTATE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_REVOKED_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_ACCOUNT_MISMATCH_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_UNVERIFIED_RESTORE_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_LOGOUT_TLS_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_SHARED_CALENDAR_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_NATIVE_BOOKING_WIRE_PASS: ios' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_QUOTED_FLOW: exact server quote accepted and reserved' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_QUOTED_FLOW: lost cancellation reply reconciled read-only' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          grep -Fq 'BT_QUOTED_FLOW: logout invalidated open history' "$RUNNER_TEMP/booking-flow/quoted-test.log"
+          echo BT_IOS_QUOTED_CALENDAR_PASS
+      - name: Cancel a simulated Android reservation from the iOS app and verify in Chrome
+        if: matrix.scenario == 'loopback'
+        timeout-minutes: 18
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+          BT_SHARED_D1_PREPARED_DIR: ${{ runner.temp }}/bt-ios-only
+        run: python3 -u tool/ios_loopback_cancel.py
