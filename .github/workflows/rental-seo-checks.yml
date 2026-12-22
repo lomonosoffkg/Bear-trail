@@ -33,6 +33,7 @@ jobs:
           git -C "$test_source" apply --reverse "$release_root/release/production-tosor-seo.patch"
           expected_before="27607b710dd7a460748cc61a89727d1729b1a729"
           test "$(git -C "$test_source" hash-object public/index.html)" = "$expected_before"
+          python3 "$release_root/release/prepare_rebased_rental.py" --self-test "$test_source/public/index.html"
           git -C "$test_source" apply --check "$release_root/release/production-tosor-seo.patch"
           git -C "$test_source" apply "$release_root/release/production-tosor-seo.patch"
           test "$(git -C "$test_source" hash-object public/index.html)" = "e186aaa75c9d86985feea9c91bb3dbd38026d708"
