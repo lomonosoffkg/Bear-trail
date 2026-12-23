@@ -16,17 +16,17 @@ env:
 
 jobs:
   ios:
-    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false && github.run_attempt == 1
-    runs-on: macos-26
-    timeout-minutes: 70
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 65
     steps:
       - name: Record iOS simulator environment
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(uname -m)" = arm64
-          test "$RUNNER_ARCH" = ARM64
-          echo BT_IOS_ARM64_HOST
+          test "$(uname -m)" = x86_64
+          test "$RUNNER_ARCH" = X64
+          echo BT_IOS_INTEL_HOST
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-version
       - uses: actions/checkout@v4
@@ -45,7 +45,6 @@ jobs:
         with:
           flutter-version: '3.38.9'
           # This job patches only its disposable Flutter SDK. Never cache it.
-          architecture: arm64
           cache: false
           pub-cache: false
       - name: Backport upstream Flutter iOS log readiness fix

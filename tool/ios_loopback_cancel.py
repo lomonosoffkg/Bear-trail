@@ -77,6 +77,11 @@ def ios_cancel(manifest):
                                         'ios', 'cancel')
             check(marker == pid and same_process(pid))
             print('BT_IOS_LOOPBACK_DRIVER_PID_PASS', flush=True)
+        except Exception:
+            # Share only fixed diagnostic categories, never raw device output.
+            from android_loopback_booking import log_stages
+            print('BT_IOS_DRIVE_DIAG ' + ','.join(log_stages(log)), flush=True)
+            raise
         finally:
             adapter.stop_drive(process)
             adapter.run(sim + ['terminate', udid, adapter.IOS], check=False)
