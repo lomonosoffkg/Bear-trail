@@ -27,18 +27,26 @@ jobs:
         with:
           script: |
             const {execFileSync} = require('node:child_process')
-            const send = tag => execFileSync('node', ['tool/d1_mail.mjs', 'send', tag, '30'], {input: '{"test":true}', stdio:['pipe','inherit','inherit']})
-            const receive = tag => {
-              const msg = execFileSync('node', ['tool/d1_mail.mjs', 'receive', tag, '55'], {encoding:'utf8'})
-              if (!msg.includes('MESSAGE:{"test":true}')) throw new Error('test message missing')
-              console.log('RECEIVED ' + tag)
-            }
-            if (process.env.ROLE === 'sender') {
-              send('ready')
-              receive('request-0')
-              send('reply-0')
-            } else {
-              receive('ready')
-              send('request-0')
-              receive('reply-0')
-            }
+            execFileSync('python3', ['-u', '-c', `
+            import os, subprocess, sys
+            sys.path.insert(0, 'tool')
+            import paired_drive as pair
+            with subprocess.Popen(['node', 'tool/d1_mail.mjs'], text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                pair.courier = proc
+                try:
+                    if os.environ['ROLE'] == 'sender':
+                        assert pair.mail('online', timeout=60) == {'test': True}
+                        pair.mail('ready', {'test': True})
+                        for index in range(3):
+                            assert pair.mail('request-' + str(index), timeout=16) == {'test': index}
+                            pair.mail('reply-' + str(index), {'accepted': index})
+                    else:
+                        pair.mail('online', {'test': True})
+                        assert pair.mail('ready', timeout=60) == {'test': True}
+                        for index in range(3):
+                            pair.mail('request-' + str(index), {'test': index})
+                            assert pair.mail('reply-' + str(index), timeout=16) == {'accepted': index}
+                finally:
+                    proc.stdin.close()
+            `], {stdio:'inherit'})
