@@ -1,0 +1,5 @@
+name: Run the iPhone client for a shared test reservation
+description: Run iOS Flutter Drive against the local D1 held by the Android job
+runs:
+  using: node24
+  main: run.cjs

@@ -1,0 +1,234 @@
+name: Android and iPhone Flutter Drive with one local D1
+on:
+  push:
+    branches: ['check/local-d1-drive-a8237a88']
+    paths:
+      - '.github/workflows/paired-drive.yml'
+      - '.github/actions/ios-pair/**'
+      - 'tool/paired_drive.py'
+      - 'tool/d1_mail.mjs'
+
+permissions:
+  contents: read
+
+env:
+  CLOUDFLARE_CF_FETCH_ENABLED: 'false'
+
+jobs:
+  ios:
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 70
+    steps:
+      - name: Record iOS simulator environment
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          test "$RUNNER_ARCH" = ARM64
+          echo BT_IOS_ARM64_HOST
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the GitHub artifact client in the temporary directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --no-save --prefix "$RUNNER_TEMP/bt-mail" @actions/artifact@6.3.1
+          node "$RUNNER_TEMP/bt-mail/node_modules/@actions/artifact/lib/artifact.js"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          # This job patches only its disposable Flutter SDK. Never cache it.
+          architecture: arm64
+          cache: false
+          pub-cache: false
+      - name: Backport upstream Flutter iOS log readiness fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${FLUTTER_ROOT:?Flutter action did not set FLUTTER_ROOT}"
+          source="$sdk/packages/flutter_tools/lib/src/ios/simulators.dart"
+          # flutter/flutter#181771, fixed by #193142 (c3ed85ef987759ee54a6bce275490cde2a238dc1).
+          # Adapted only to the older 3.38.9 source layout; no app changes.
+          test "$(git hash-object "$source")" = "3de57fe78fa83e7fadc8a6d891a787f55227d386"
+          patch="$GITHUB_WORKSPACE/.github/patches/flutter-3.38.9-ios-log-ready.patch"
+          git -C "$sdk" apply --check "$patch"
+          git -C "$sdk" apply "$patch"
+          git -C "$sdk" diff --check -- packages/flutter_tools/lib/src/ios/simulators.dart
+          # Flutter 3.38.9 shared.sh keys its tool snapshot on SDK HEAD, not
+          # source changes. Move the stock snapshot aside to force recompilation.
+          mkdir -p "$RUNNER_TEMP/flutter-stock-tool"
+          for file in flutter_tools.snapshot flutter_tools.stamp; do
+            if [ -f "$sdk/bin/cache/$file" ]; then
+              mv "$sdk/bin/cache/$file" "$RUNNER_TEMP/flutter-stock-tool/$file"
+            fi
+          done
+          flutter --version
+          test -s "$sdk/bin/cache/flutter_tools.snapshot"
+          test -s "$sdk/bin/cache/flutter_tools.stamp"
+          echo "BT_FLUTTER_IOS_LOG_READY_BACKPORT_APPLIED"
+      - run: flutter pub get --enforce-lockfile
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build just the iOS cancellation app from a clean worktree
+        timeout-minutes: 29
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+          test -x "$chrome"
+          printf 'BT_TEST_CHROME=%s\n' "$chrome" >> "$GITHUB_ENV"
+          python3 tool/loopback_booking_check.py --self-test
+          python3 tool/shared_d1_device_runner.py --self-test
+          flutter analyze --no-pub tool/shared_d1_driver.dart
+          python3 tool/shared_d1_device_runner.py --prepare-platform ios "$RUNNER_TEMP/bt-ios-only"
+          git diff --quiet HEAD --
+      - name: Boot an available iPhone simulator
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/booking-flow"
+          xcodebuild -version | tee "$RUNNER_TEMP/booking-flow/xcode.txt"
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/booking-flow/devices.json"
+          python3 - <<'PY' > "$RUNNER_TEMP/booking-flow/selected-device.txt"
+          import json, os, re
+          from pathlib import Path
+          devices = json.loads((Path(os.environ['RUNNER_TEMP']) / 'booking-flow/devices.json').read_text())['devices']
+          candidates = []
+          for runtime, entries in devices.items():
+              if '.iOS-' not in runtime:
+                  continue
+              version = tuple(map(int, re.findall(r'\d+', runtime.split('.iOS-')[1])))
+              for device in entries:
+                  if device.get('isAvailable') and device['name'].startswith('iPhone'):
+                      candidates.append((version, device['name'], device['udid'], device['state']))
+          if not candidates:
+              raise SystemExit('No available iPhone simulator runtime is installed')
+          version, name, udid, state = max(candidates)
+          print(udid + '|' + state)
+          PY
+          IFS='|' read -r bt_booking_udid bt_booking_state < "$RUNNER_TEMP/booking-flow/selected-device.txt"
+          printf 'BT_BOOKING_UDID=%s\n' "$bt_booking_udid" >> "$GITHUB_ENV"
+          if [ "$bt_booking_state" != 'Booted' ]; then
+            xcrun simctl boot "$bt_booking_udid"
+          fi
+          xcrun simctl bootstatus "$bt_booking_udid" -b 2>&1 | tee "$RUNNER_TEMP/booking-flow/boot.log"
+
+      - name: Cancel from the iPhone UI through the Android job's D1
+        timeout-minutes: 45
+        uses: ./.github/actions/ios-pair
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+          BT_SHARED_D1_PREPARED_DIR: ${{ runner.temp }}/bt-ios-only
+
+  android:
+    env:
+      BT_LOCAL_D1: '1'
+    name: Android creates and restores on the original emulator with one D1
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install local D1 engine outside the app checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-fund --no-audit --no-save --prefix "$RUNNER_TEMP/bt-d1" miniflare@4.20260730.0
+          echo "NODE_PATH=$RUNNER_TEMP/bt-d1/node_modules" >> "$GITHUB_ENV"
+      - name: Install the GitHub artifact client in the temporary directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --no-save --prefix "$RUNNER_TEMP/bt-mail" @actions/artifact@6.3.1
+          node "$RUNNER_TEMP/bt-mail/node_modules/@actions/artifact/lib/artifact.js"
+      - name: Check public fixture, read-only browser and host
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:?}" = github-hosted
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          printf 'BT_TEST_CHROME=%s\n' "$chrome" >> "$GITHUB_ENV"
+          python3 tool/shared_d1_device_runner.py --self-test
+          python3 -u tool/android_loopback_booking.py --self-test
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          cache: false
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Prepare two independent debug binaries on this runner
+        timeout-minutes: 22
+        shell: bash
+        env:
+          BT_SHARED_D1_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub tool/shared_d1_driver.dart integration_test/shared_d1_ui_test.dart
+          python3 tool/shared_d1_device_runner.py --prepare-platform android "$RUNNER_TEMP/bt-android-prepared"
+          git diff --quiet HEAD --
+      - name: Prepare the disposable runner for the Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          if command -v setfacl >/dev/null; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          else
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          test -r /dev/kvm
+          test -w /dev/kvm
+          cat > "$RUNNER_TEMP/bt-android-drive.sh" <<'BASH'
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          test "$ANDROID_SERIAL" = emulator-5554
+          test "$(adb -s "$ANDROID_SERIAL" shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          test "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          export BT_SHARED_D1_DISPOSABLE=1
+          export BT_SHARED_D1_ANDROID_SERIAL="$ANDROID_SERIAL"
+          export BT_SHARED_D1_PREPARED_DIR="$RUNNER_TEMP/bt-android-prepared"
+          python3 -u tool/paired_drive.py android
+          BASH
+          bash -n "$RUNNER_TEMP/bt-android-drive.sh"
+      - name: Create, observe, cancel by HTTPS and verify on Android after restart
+        timeout-minutes: 50
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          ram-size: 2048M
+          avd-name: bt-android-loopback
+          force-avd-creation: true
+          emulator-port: 5554
+          emulator-boot-timeout: 600
+          disable-animations: true
+          enable-hw-keyboard: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -wipe-data -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash "$RUNNER_TEMP/bt-android-drive.sh"
