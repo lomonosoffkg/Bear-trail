@@ -1,0 +1,44 @@
+name: Test paired runner message delivery
+on:
+  push:
+    branches: ['check/local-d1-drive-a8237a88']
+    paths: ['.github/workflows/d1-message-check.yml']
+permissions:
+  contents: read
+jobs:
+  channel:
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        role: [sender, receiver]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --no-audit --no-fund --no-save --prefix "$RUNNER_TEMP/bt-mail" @actions/artifact@6.3.1
+      - uses: actions/github-script@v8
+        env:
+          ROLE: ${{ matrix.role }}
+        with:
+          script: |
+            const {execFileSync} = require('node:child_process')
+            const send = tag => execFileSync('node', ['tool/d1_mail.mjs', 'send', tag, '30'], {input: '{"test":true}', stdio:['pipe','inherit','inherit']})
+            const receive = tag => {
+              const msg = execFileSync('node', ['tool/d1_mail.mjs', 'receive', tag, '55'], {encoding:'utf8'})
+              if (!msg.includes('MESSAGE:{"test":true}')) throw new Error('test message missing')
+              console.log('RECEIVED ' + tag)
+            }
+            if (process.env.ROLE === 'sender') {
+              send('ready')
+              receive('request-0')
+              send('reply-0')
+            } else {
+              receive('ready')
+              send('request-0')
+              receive('reply-0')
+            }
