@@ -1,0 +1,49 @@
+name: Verify the booking acknowledgement regression
+on:
+  push:
+    branches: ['check/local-d1-drive-a8237a88']
+    paths:
+      - '.github/workflows/quoted-ack-control.yml'
+      - 'test/quoted_ack_control_test.dart'
+      - 'lib/features/fleet.dart'
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          cache: false
+      - name: Verify the current screen and use the original screen as a negative control
+        shell: bash
+        run: |
+          set -euo pipefail
+          spec=test/quoted_ack_control_test.dart
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub --reporter expanded "$spec" | tee "$RUNNER_TEMP/after.log"
+          grep -Fq BT_ACK_ZERO_LEGACY_READS_PASS "$RUNNER_TEMP/after.log"
+          old=83ff4f4218609931eeac7055041e6c8a430f415e
+          git fetch --no-tags --depth=1 origin "$old"
+          work="$RUNNER_TEMP/vehicle-control"
+          git worktree add --detach "$work" HEAD
+          trap 'git worktree remove --force "$work"' EXIT
+          git -C "$work" restore --source="$old" -- lib/features/fleet.dart
+          test "$(git hash-object "$work/lib/features/fleet.dart")" = 3cd9ff196afc611962e4bda831ed166c2a7b630c
+          (cd "$work" && flutter pub get --offline --enforce-lockfile)
+          log="$RUNNER_TEMP/before.log"
+          if (cd "$work" && flutter test --no-pub --reporter expanded "$spec") > "$log" 2>&1; then
+            echo 'Original screen unexpectedly passed'
+            exit 1
+          fi
+          grep -Fx BT_LEGACY_READ_AFTER_ACK "$log"
+          grep -Fx forbidden "$log"
+          grep -F 'TrailStore.availability ' "$log"
+          grep -F '_VehicleViewState.reload.' "$log"
+          echo BT_FORBIDDEN_AFTER_ACK_REPRODUCED
