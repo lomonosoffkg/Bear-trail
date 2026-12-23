@@ -110,10 +110,12 @@ jobs:
               version = tuple(map(int, re.findall(r'\d+', runtime.split('.iOS-')[1])))
               for device in entries:
                   if device.get('isAvailable') and device['name'].startswith('iPhone'):
-                      candidates.append((version, device['name'], device['udid'], device['state']))
+                      # Prefer the smallest available screen to reduce simulator GPU work.
+                      small = 'Pro' not in device['name'] and 'Plus' not in device['name'] and 'Max' not in device['name']
+                      candidates.append((small, version, device['name'], device['udid'], device['state']))
           if not candidates:
               raise SystemExit('No available iPhone simulator runtime is installed')
-          version, name, udid, state = max(candidates)
+          _, version, name, udid, state = max(candidates)
           print(udid + '|' + state)
           PY
           IFS='|' read -r bt_booking_udid bt_booking_state < "$RUNNER_TEMP/booking-flow/selected-device.txt"

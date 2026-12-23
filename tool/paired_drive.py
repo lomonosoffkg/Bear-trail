@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 
 import loopback_booking_check as api
@@ -20,18 +21,18 @@ HERE = Path(__file__).resolve().parent
 
 
 def mail(tag, value=None, timeout=120):
+    before = time.monotonic()
     mode = 'receive' if value is None else 'send'
-    result = subprocess.run(
-        ['node', str(HERE / 'd1_mail.mjs'), mode, tag, str(timeout)],
-        input='' if value is None else json.dumps(value, separators=(',', ':')),
-        capture_output=True, text=True, timeout=timeout+25, env=mail_env)
-    if result.returncode:
-        print('BT_MESSAGE_FAIL', mode, tag, flush=True)
-        raise RuntimeError('message failed')
-    if value is None:
-        data, = [s[8:] for s in result.stdout.splitlines() if s.startswith('MESSAGE:')]
-        check(len(data) < 4096)
-        return json.loads(data)
+    request = dict(mode=mode, tag=tag, seconds=timeout, value=value)
+    courier.stdin.write(json.dumps(request) + '\n')
+    courier.stdin.flush()
+    for line in courier.stdout:
+        if line.startswith('MESSAGE:'):
+            check(len(line) < 4096)
+            print('BT_MESSAGE_OK', mode, tag, round(time.monotonic() - before, 2), flush=True)
+            return json.loads(line[8:])
+    print('BT_MESSAGE_FAIL', mode, tag, flush=True)
+    raise RuntimeError('message failed')
 
 
 def validate(action, data, booking, dates):
@@ -46,6 +47,8 @@ def validate(action, data, booking, dates):
 
 def android():
     check(os.environ['BT_LOCAL_D1'] == '1')
+    # Start the session clock only when the simulator can participate.
+    check(mail('online', timeout=2100) == {'booted': True})
     with api.environment() as (state, root, _, web):
         check(isinstance(state, api.D1Fixture))
         first = device_phase(state, root, 'create')
@@ -106,6 +109,8 @@ class IOSRelay(api.Fixture):
 
 def ios():
     from ios_loopback_cancel import ios_cancel
+    # Load the artifact client and complete the first upload before starting Drive.
+    mail('online', {'booted': True})
     ready = mail('ready', timeout=1800)
 
     @contextmanager
@@ -124,7 +129,9 @@ def ios():
 
 
 if __name__ == '__main__':
-    mail_env = os.environ.copy()
+    courier = subprocess.Popen(['node', str(HERE / 'd1_mail.mjs')],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True)
     for key in ('ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_URL'):
         os.environ.pop(key, None)
     try:
@@ -132,3 +139,10 @@ if __name__ == '__main__':
     except Exception as error:
         print('BT_PAIR_FAIL', type(error).__name__, flush=True)
         sys.exit(1)
+    finally:
+        courier.stdin.close()
+        try:
+            courier.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            courier.kill()
+            courier.wait()
