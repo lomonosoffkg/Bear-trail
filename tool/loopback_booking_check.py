@@ -1,7 +1,7 @@
 """Single-host Flutter and browser contract test with disposable loopback data.
 
-This is an in-memory implementation of the public test contract. It does
-not connect to a live website, a commercial identity service or D1.
+BT_LOCAL_D1=1 runs the public contract against a single local Miniflare D1
+database. Otherwise storage is in memory. No cloud resources or real accounts.
 """
 import base64
 from contextlib import contextmanager
@@ -43,9 +43,20 @@ class Fixture:
         self.tokens = {name: secrets.token_hex(32) for name in ('android', 'ios')}
         self.expiry = int(time.time() * 1000) + 45 * 60 * 1000
         self.lock = threading.Lock()
-        self.quote = self.row = None
+        self.quote = self._row = None
         self.events = []
         self.errors = 0
+
+    @property
+    def row(self):
+        return self._row
+
+    def insert(self, row):
+        self._row = row
+
+    def cancel(self, booking, at):
+        check(self.row['id'] == booking)
+        self.row.update(status='cancelled', cancelledAt=at)
 
     def free(self, day):
         return not (self.row and self.row['status'] == 'pending' and
@@ -80,16 +91,16 @@ class Fixture:
             check(platform == 'android' and self.quote and self.row is None)
             check(time.time() < self.quote_expiry)
             check(data == dict(self.quote, acceptedTotalMinor=30000, acceptedCurrency='KGS'))
-            self.row = dict(self.quote, platform=platform, routeId=None, status='pending',
+            self.insert(dict(self.quote, platform=platform, routeId=None, status='pending',
                             dailyRateMinor=10000, totalMinor=30000, currency='KGS',
-                            cancelledAt=None)
+                            cancelledAt=None))
             return {'accepted': True}
         check(self.row and data == {'id': self.row['id']})
         if action == 'getReservation':
             return self.row.copy()
         check(action == 'cancelReservation' and platform == 'ios'
               and self.row['status'] == 'pending')
-        self.row.update(status='cancelled', cancelledAt=int(time.time() * 1000))
+        self.cancel(data['id'], int(time.time() * 1000))
         return {'cancelled': True}
 
     def dispatch(self, path, auth, body):
@@ -111,6 +122,53 @@ class Fixture:
         result = self.rpc(platform, action, request['input'])
         self.events.append((platform, action))
         return 200, result
+
+
+class D1Fixture(Fixture):
+    def __init__(self, process):
+        super().__init__()
+        self.process = process
+
+    def query(self, op, **values):
+        self.process.stdin.write(json.dumps(dict(op=op, **values)) + '\n')
+        self.process.stdin.flush()
+        return json.loads(self.process.stdout.readline())
+
+    @property
+    def row(self):
+        return self.query('read')
+
+    def insert(self, row):
+        check(self.query('create', row=row) == row)
+        print('BT_D1_INSERT_PASS pending', flush=True)
+
+    def cancel(self, booking, at):
+        before = self.row
+        check(before['id'] == booking and before['status'] == 'pending')
+        check(self.query('cancel', id=booking, at=at) ==
+              dict(before, status='cancelled', cancelledAt=at))
+        print('BT_D1_UPDATE_PASS cancelled', flush=True)
+
+
+@contextmanager
+def storage():
+    if os.environ.get('BT_LOCAL_D1') != '1':
+        yield Fixture()
+        return
+    with subprocess.Popen(['node', str(HERE / 'booking_d1.cjs')], text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        try:
+            state = D1Fixture(process)
+            check(state.row is None)
+            print('BT_MINIFLARE_D1_EMPTY_PASS', flush=True)
+            yield state
+        finally:
+            process.stdin.close()
+            try:
+                check(process.wait(timeout=15) == 0)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
 
 
 # Independent, read-only loopback page. Only the synthetic row and calendar
@@ -198,8 +256,7 @@ def environment():
             pem.write_bytes(base64.b64decode(values['BEAR_CI_TLS_' + name]))
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(root / 'CERT', root / 'KEY')
-        state = Fixture()
-        with serve(state, context) as api, serve(state) as web:
+        with storage() as state, serve(state, context) as api, serve(state) as web:
             for name, token in state.tokens.items():
                 file = root / name
                 file.touch(mode=0o600)
@@ -256,6 +313,7 @@ def devices():
             status = 'pending' if phase == 'create' else 'cancelled'
             check(state.row['id'] == booking and state.row['status'] == status)
             observe(web, booking, state.dates, status)
+            print('BT_BOOKING_UI_PASS ' + platform + ' ' + phase, flush=True)
     print('BT_LOOPBACK_BOOKING_PASS Android create, iOS cancel, Android restore, browser reads')
 
 
