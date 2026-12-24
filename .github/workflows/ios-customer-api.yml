@@ -49,10 +49,16 @@ jobs:
           test -d "$app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = kg.beartrail.bearTrail
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 1.0.1
-          xcrun lipo -verify_arch arm64 "$app/Runner"
+          xcrun lipo "$app/Runner" -verify_arch arm64
           binary="$app/Frameworks/App.framework/App"
           test -s "$binary"
-          grep -aFq 'https://beartrailkg.com' "$binary"
-          grep -aFq '/api/booking' "$binary"
-          grep -aFq 'verify-key' "$binary"
+          xcrun lipo "$binary" -verify_arch arm64
+          python3 - "$binary" <<'PY'
+          from pathlib import Path
+          import sys
+          data = Path(sys.argv[1]).read_bytes()
+          for token in (b'https://beartrailkg.com', b'/api/booking', b'verify-key'):
+              if token not in data:
+                  sys.exit("Missing API binding " + token.decode())
+          PY
           echo 'BearTrail iPhone arm64 build and API configuration verified.'
