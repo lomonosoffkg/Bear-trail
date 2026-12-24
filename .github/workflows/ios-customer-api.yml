@@ -7,7 +7,7 @@ permissions:
 jobs:
   ios:
     if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 25
     env:
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
@@ -16,22 +16,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Flutter 3.38.9 with pinned revision
+      - name: Download Flutter 3.38.9 and verify its checksum
         shell: bash
         run: |
           set -euo pipefail
           xcodebuild -version
           pod --version
-          git clone -q --depth 1 --branch 3.38.9 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --max-time 480 -o flutter.zip https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_3.38.9-stable.zip
+          echo 'ab8b66c8a95ffb7c52cd21bb7fd79dfeba6904c1353cff0a2637782fd970c1d4  flutter.zip' | shasum -a 256 -c -
+      - name: Extract the SDK and verify its revision
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          unzip -q flutter.zip
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = 67323de285b00232883f53b84095eb72be97d35c
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/flutter/bin/flutter" precache --ios
+      - name: Check the SDK and resolve locked dependencies
+        run: |
+          set -euo pipefail
+          flutter --version
+          flutter pub get --enforce-lockfile
       - name: Build the application for iPhone without signing
         shell: bash
         run: |
           set -euo pipefail
-          flutter pub get --enforce-lockfile
           flutter build ios --release --no-codesign --no-pub
+      - name: Verify iPhone bundle, architecture and customer API
+        run: |
+          set -euo pipefail
           app=build/ios/iphoneos/Runner.app
           test -d "$app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = kg.beartrail.bearTrail
