@@ -13,7 +13,7 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = SharedPreferencesAsync();
   final store = TrailStore(
-    gateway: apiUrl.isEmpty ? DemoGateway(prefs) : ApiGateway(apiUrl),
+    gateway: CommercialApi.forDevice(),
     prefs: prefs,
   );
   runApp(BearTrail(store: store));
@@ -114,7 +114,7 @@ class _HomeState extends State<Home> {
             ),
           ),
           TextButton(
-            onPressed: () => store.preferences(
+            onPressed: !store.demo ? null : () => store.preferences(
               currency: store.currency == 'KGS' ? 'USD' : 'KGS',
             ),
             child: Text(

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/engine.dart';
 import '../core/store.dart';
 import 'profile.dart';
+import 'quoted_booking_dialog.dart';
 import 'style.dart';
 
 class FleetView extends StatefulWidget {
@@ -261,7 +264,8 @@ class _FleetCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Column(
+                if (car['rate'] != null)
+                  Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
@@ -289,27 +293,41 @@ class _FleetCard extends StatelessWidget {
 }
 
 class VehicleView extends StatefulWidget {
-  const VehicleView({super.key, required this.store, required this.id});
+  const VehicleView({
+    super.key,
+    required this.store,
+    required this.id,
+    this.routeId,
+  });
   final TrailStore store;
   final String id;
+  final String? routeId;
   @override
   State<VehicleView> createState() => _VehicleViewState();
 }
 
 class _VehicleViewState extends State<VehicleView> {
-  late Future<Json> availability;
+  Future<Json>? _legacyAvailability;
   DateTimeRange? dates;
   String? mode;
   final selectedExtras = <String>{};
 
-  @override
-  void initState() {
-    super.initState();
-    availability = widget.store.availability(widget.id);
+  // A signed-in quoted client loads inventory through getRentalCalendar.
+  // Starting a second, legacy request here can fail before the next frame
+  // subscribes to it, especially on the refresh after acknowledgement.
+  Future<Json>? _availabilityFor(bool sharedCalendar) {
+    if (sharedCalendar) {
+      _legacyAvailability = null;
+      return null;
+    }
+    return _legacyAvailability ??= widget.store.availability(widget.id);
   }
 
-  void reload() =>
-      setState(() => availability = widget.store.availability(widget.id));
+  void reload() {
+    setState(() {
+      _legacyAvailability = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -317,6 +335,13 @@ class _VehicleViewState extends State<VehicleView> {
     builder: (context, _) {
       final s = widget.store;
       final t = s.t;
+      final routeId = widget.routeId;
+      if (routeId != null && !s.canOpenRoute(routeId)) {
+        return Scaffold(
+          appBar: AppBar(title: Text(t('fleet'))),
+          body: Center(child: Text(t('notFound'))),
+        );
+      }
       final car = s.cars.where((c) => c['id'] == widget.id).firstOrNull;
       final modes = [
         'self',
@@ -324,12 +349,13 @@ class _VehicleViewState extends State<VehicleView> {
       ].where((key) => s.settings[key] == true).toList();
       final option = modes.contains(mode) ? mode : modes.firstOrNull;
       final range = dates;
+      final sharedCalendar = s.quotedRecoveryAvailable;
       final extras = (s.state?['extras'] as Map? ?? {}).entries
           .where((entry) => entry.value['active'] == true && TrailEngine.extraForCar(entry.value, widget.id)).toList();
       final selected = extras.where((entry) => selectedExtras.contains(entry.key)).toList();
       final extraTotal = selected.fold<int>(0, (sum, entry) => sum +
           TrailEngine.extraCost(entry.key as String, entry.value['rate'] as int, range?.duration.inDays ?? 0, TrailEngine.extraOnce(entry.key as String, entry.value)));
-      final total = range == null || car == null
+      final total = range == null || car == null || car['rate'] == null
           ? 0
           : extraTotal + range.duration.inDays *
                 (car['rate'] +
@@ -372,6 +398,14 @@ class _VehicleViewState extends State<VehicleView> {
                     ],
                   ),
                   const SizedBox(height: 10),
+                  if (car['rate'] == null) ...[
+                    Text(t('signInForRates')),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: s.busy ? null : () => showAuth(context, s),
+                      child: Text(t('login')),
+                    ),
+                  ] else ...[
                   Text(
                     '${s.money(car['rate'])} / ${t('day')}',
                     style: const TextStyle(
@@ -384,12 +418,13 @@ class _VehicleViewState extends State<VehicleView> {
                   SectionTitle(t('av')),
                   const SizedBox(height: 10),
                   FutureBuilder<Json>(
-                    future: availability,
+                    future: _availabilityFor(sharedCalendar),
                     builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done) {
+                      if (!sharedCalendar &&
+                          snapshot.connectionState != ConnectionState.done) {
                         return const LinearProgressIndicator();
                       }
-                      if (snapshot.hasError) {
+                      if (!sharedCalendar && snapshot.hasError) {
                         final error = snapshot.error;
                         return OutlinedButton(
                           onPressed: reload,
@@ -398,22 +433,72 @@ class _VehicleViewState extends State<VehicleView> {
                           ),
                         );
                       }
-                      final ranges = (snapshot.data!['ranges'] as List)
-                          .cast<Json>();
+                      final ranges = sharedCalendar
+                          ? <Json>[]
+                          : (snapshot.data!['ranges'] as List).cast<Json>();
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           OutlinedButton.icon(
                             icon: const Icon(Icons.calendar_month),
-                            onPressed: () async {
+                            onPressed: s.busy ? null : () async {
+                              Object? calendarSession;
+                              if (sharedCalendar) {
+                                try {
+                                  calendarSession = s.beginQuotedCalendar(
+                                    routeId: routeId,
+                                  );
+                                } catch (_) {
+                                  notice(context, t('networkError'));
+                                  return;
+                                }
+                                if (calendarSession == null) {
+                                  notice(context, t('forbidden'));
+                                  return;
+                                }
+                              }
                               final chosen = await showDialog<DateTimeRange>(
                                 context: context,
-                                builder: (_) =>
-                                    _Calendar(store: s, ranges: ranges),
+                                builder: (_) => _Calendar(
+                                  store: s, ranges: ranges,
+                                  carId: widget.id, routeId: routeId,
+                                  sharedCalendar: sharedCalendar,
+                                  calendarSession: calendarSession,
+                                ),
                               );
-                              if (chosen != null && mounted) {
-                                setState(() => dates = chosen);
+                              if (chosen == null || !mounted || !context.mounted) {
+                                return;
                               }
+                              // The server rechecks selected dates before quoting.
+                              if (sharedCalendar || s.quotedRecoveryAvailable) {
+                                setState(() => dates = null);
+                                if (sharedCalendar &&
+                                    !s.isCurrentQuotedCalendar(
+                                      calendarSession, routeId: routeId,
+                                    )) {
+                                  notice(context, t('forbidden'));
+                                  return;
+                                }
+                                final available = await s.checkQuotedAvailability(
+                                  carId: widget.id,
+                                  startDay: TrailEngine.dateKey(chosen.start),
+                                  endDay: TrailEngine.dateKey(chosen.end),
+                                  routeId: routeId,
+                                );
+                                if (!context.mounted) return;
+                                if (sharedCalendar &&
+                                    !s.isCurrentQuotedCalendar(
+                                      calendarSession, routeId: routeId,
+                                    )) {
+                                  notice(context, t('forbidden'));
+                                  return;
+                                }
+                                if (!available) {
+                                  notice(context, t(s.error ?? 'networkError'));
+                                  return;
+                                }
+                              }
+                              setState(() => dates = chosen);
                             },
                             label: Text(
                               range == null
@@ -471,22 +556,84 @@ class _VehicleViewState extends State<VehicleView> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Text(
-                        '${t('total')}  ${s.money(total)}',
+                        '${t(s.demo ? 'total' : 'quoteEstimate')}  ${s.money(total)}',
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
+                  if (!s.demo && !s.quotedBookingAvailable)
+                    Text(t('quoteUnavailable')),
+                  if (s.quotedBookingAvailable &&
+                      (option != 'self' || selected.isNotEmpty))
+                    Text(t('quoteSelfOnly')),
                   FilledButton(
-                    onPressed: range == null || option == null || s.busy
+                    onPressed: range == null || option == null || s.busy ||
+                        (!s.demo && (!s.quotedBookingAvailable ||
+                          option != 'self' || selected.isNotEmpty))
                         ? null
                         : () async {
+                            if (routeId != null && !s.canOpenRoute(routeId)) {
+                              return;
+                            }
                             if (s.user == null) {
                               if (await showAuth(context, s) != true ||
                                   !context.mounted) {
                                 return;
                               }
+                            }
+                            if (!s.demo) {
+                              final result = await s.requestQuotedRental(
+                                carId: widget.id,
+                                startDay: TrailEngine.dateKey(range.start),
+                                endDay: TrailEngine.dateKey(range.end),
+                                routeId: routeId,
+                                mode: option,
+                                extras: selected.map((entry) => entry.key as String).toList(),
+                                confirm: (quote) async {
+                                  if (!context.mounted) return false;
+                                  return showQuotedBookingConfirmation(
+                                    context, quote: quote, translate: t,
+                                  );
+                                },
+                              );
+                              if (!context.mounted) return;
+                              if (result == null) {
+                                if (s.error != null) {
+                                  notice(context, t(s.error!));
+                                }
+                                if (s.error == 'datesTaken' || s.error == 'bookingConflict') {
+                                  setState(() {
+                                    dates = null;
+                                    _legacyAvailability = null;
+                                  });
+                                }
+                                return;
+                              }
+                              final seen = await showDialog<bool>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (dialogContext) => AlertDialog(
+                                  title: Text(t(result['status'] == 'cancelled'
+                                      ? 'quoteCancelled' : 'booked')),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                                      child: Text(t('quoteResultSeen')),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (seen == true) {
+                                final cleared = await s.acknowledgeQuotedBooking();
+                                if (!context.mounted) return;
+                                if (!cleared) {
+                                  notice(context, t(s.error ?? 'error'));
+                                }
+                              }
+                              if (context.mounted) Navigator.of(context).pop(true);
+                              return;
                             }
                             final ok = await s.mutate('book', {
                               'car': widget.id,
@@ -494,7 +641,7 @@ class _VehicleViewState extends State<VehicleView> {
                               'extras': selected.map((entry) => entry.key).toList(),
                               'start': TrailEngine.dateKey(range.start),
                               'end': TrailEngine.dateKey(range.end),
-                            });
+                            }, routeId: routeId);
                             if (!context.mounted) return;
                             if (ok) {
                               notice(context, t('booked'));
@@ -506,6 +653,7 @@ class _VehicleViewState extends State<VehicleView> {
                           },
                     child: Text(s.busy ? '…' : t('book')),
                   ),
+                  ],
                 ],
               ),
       );
@@ -514,33 +662,191 @@ class _VehicleViewState extends State<VehicleView> {
 }
 
 class _Calendar extends StatefulWidget {
-  const _Calendar({required this.store, required this.ranges});
+  const _Calendar({
+    required this.store, required this.ranges, required this.carId,
+    required this.routeId, required this.sharedCalendar,
+    required this.calendarSession,
+  });
   final TrailStore store;
   final List<Json> ranges;
+  final String carId;
+  final String? routeId;
+  final bool sharedCalendar;
+  final Object? calendarSession;
   @override
   State<_Calendar> createState() => _CalendarState();
 }
 
-class _CalendarState extends State<_Calendar> {
+class _CalendarState extends State<_Calendar> with WidgetsBindingObserver {
   final today = TrailEngine.parseDay(
     TrailEngine.dateKey(DateTime.now().toUtc().add(const Duration(hours: 6))),
   );
   late DateTime month = DateTime.utc(today.year, today.month);
   DateTime? start;
   DateTime? end;
+  final _calendarDays = <String, bool>{};
+  int _calendarRequest = 0;
+  bool _loading = false;
+  bool _failed = false;
+
+  bool get _current => !widget.sharedCalendar ||
+      widget.store.isCurrentQuotedCalendar(
+        widget.calendarSession, routeId: widget.routeId,
+      );
+  bool get _ready => _current && (!widget.sharedCalendar || _active) &&
+      !_loading && !_failed;
+
+  Timer? _refreshTimer;
+  bool _visible = false;
+  bool _resumed = false;
+  bool _active = false;
+  bool _reading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.sharedCalendar) return;
+    _loading = true;
+    _resumed = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+    widget.store.addListener(_syncActivity);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!widget.sharedCalendar) return;
+    _visible = TickerMode.of(context) && ModalRoute.isCurrentOf(context) == true;
+    _syncActivity();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    _syncActivity();
+  }
+
+  void _syncActivity() {
+    final active = _visible && _resumed && _current;
+    if (active == _active) return;
+    _active = active;
+    if (_active) {
+      _showMonth(month);
+    } else {
+      _refreshTimer?.cancel();
+      _calendarRequest++;
+    }
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    if (widget.sharedCalendar) {
+      WidgetsBinding.instance.removeObserver(this);
+      widget.store.removeListener(_syncActivity);
+    }
+    super.dispose();
+  }
+
+  void _showMonth(DateTime value, {bool background = false}) {
+    _refreshTimer?.cancel();
+    final request = ++_calendarRequest;
+    setState(() {
+      month = value;
+      _loading = widget.sharedCalendar && (!background || _failed);
+      _failed = false;
+    });
+    if (_active && !_reading) unawaited(_readMonth(value, request));
+  }
+
+  bool _accept(int request) =>
+      mounted && _active && _current && request == _calendarRequest;
+
+  Future<void> _readMonth(DateTime value, int request) async {
+    _reading = true;
+    try {
+      // A range spans at most 30 nights. Recheck its occupied months too,
+      // including dates that are no longer on the visible page.
+      final months = <DateTime>{value};
+      if (start != null) {
+        final until = end ?? start!.add(const Duration(days: 1));
+        for (var first = DateTime.utc(start!.year, start!.month);
+            first.isBefore(until);
+            first = DateTime.utc(first.year, first.month + 1)) {
+          months.add(first);
+        }
+      }
+      final days = <String, bool>{};
+      for (final first in months) {
+        final next = DateTime.utc(first.year, first.month + 1);
+        days.addAll(await widget.store.loadQuotedCalendar(
+          widget.calendarSession,
+          carId: widget.carId,
+          startDay: TrailEngine.dateKey(first),
+          endDay: TrailEngine.dateKey(next),
+          routeId: widget.routeId,
+        ));
+        if (!_accept(request)) return;
+      }
+      setState(() {
+        _calendarDays.addAll(days);
+        _loading = false;
+        if (start != null &&
+            (end == null ? blocked(start!) : intersects(start!, end!))) {
+          start = null;
+          end = null;
+        }
+      });
+    } catch (_) {
+      if (!_accept(request)) return;
+      setState(() {
+        _calendarDays.clear();
+        _loading = false;
+        _failed = true;
+        start = null;
+        end = null;
+      });
+    } finally {
+      _reading = false;
+      if (mounted && _active && _current) {
+        if (request != _calendarRequest) {
+          // A resume during an outstanding read queues one new snapshot.
+          unawaited(_readMonth(month, _calendarRequest));
+        } else {
+          _refreshTimer = Timer(const Duration(seconds: 30), () {
+            if (_accept(request)) _showMonth(month, background: true);
+          });
+        }
+      }
+    }
+  }
 
   bool blocked(DateTime day) =>
       intersects(day, day.add(const Duration(days: 1)));
-  bool intersects(DateTime first, DateTime last) => widget.ranges.any(
-    (r) => TrailEngine.overlaps(
-      r,
-      TrailEngine.dateKey(first),
-      TrailEngine.dateKey(last),
-    ),
-  );
+
+  bool intersects(DateTime first, DateTime last) {
+    if (widget.sharedCalendar) {
+      if (!_ready) return true;
+      for (var day = first; day.isBefore(last);
+          day = day.add(const Duration(days: 1))) {
+        if (_calendarDays[TrailEngine.dateKey(day)] != true) return true;
+      }
+      return false;
+    }
+    return widget.ranges.any(
+      (r) => TrailEngine.overlaps(
+        r, TrailEngine.dateKey(first), TrailEngine.dateKey(last),
+      ),
+    );
+  }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.store,
+    builder: (context, _) => _buildCalendar(context),
+  );
+
+  Widget _buildCalendar(BuildContext context) {
     final t = widget.store.t;
     final lang = widget.store.language;
     final names = switch (lang) {
@@ -575,14 +881,10 @@ class _CalendarState extends State<_Calendar> {
                             context,
                           ).previousMonthTooltip,
                     onPressed:
-                        month.year == today.year && month.month == today.month
+                        !_current || _loading || _reading ||
+                            (month.year == today.year && month.month == today.month)
                         ? null
-                        : () => setState(
-                            () => month = DateTime.utc(
-                              month.year,
-                              month.month - 1,
-                            ),
-                          ),
+                        : () => _showMonth(DateTime.utc(month.year, month.month - 1)),
                     icon: const Icon(Icons.chevron_left),
                   ),
                   Flexible(
@@ -593,18 +895,11 @@ class _CalendarState extends State<_Calendar> {
                         ? 'Кийинки ай'
                         : MaterialLocalizations.of(context).nextMonthTooltip,
                     onPressed:
-                        DateTime.utc(
-                              month.year,
-                              month.month + 1,
-                            ).difference(today).inDays >
-                            395
+                        !_current || _loading || _reading ||
+                            DateTime.utc(month.year, month.month + 1)
+                                .difference(today).inDays > 395
                         ? null
-                        : () => setState(
-                            () => month = DateTime.utc(
-                              month.year,
-                              month.month + 1,
-                            ),
-                          ),
+                        : () => _showMonth(DateTime.utc(month.year, month.month + 1)),
                     icon: const Icon(Icons.chevron_right),
                   ),
                 ],
@@ -623,8 +918,18 @@ class _CalendarState extends State<_Calendar> {
                 ],
               ),
               const SizedBox(height: 4),
-              for (var row = 0; row * 7 < first + count; row++)
-                Row(
+              if (!_current)
+                Text(t('forbidden'))
+              else if (_loading)
+                const LinearProgressIndicator()
+              else if (_failed)
+                OutlinedButton(
+                  onPressed: () => _showMonth(month),
+                  child: Text("${t('networkError')} · ${t('retry')}"),
+                )
+              else
+                for (var row = 0; row * 7 < first + count; row++)
+                  Row(
                   children: [
                     for (var column = 0; column < 7; column++)
                       Expanded(
@@ -651,7 +956,8 @@ class _CalendarState extends State<_Calendar> {
           child: Text(t('close')),
         ),
         FilledButton(
-          onPressed: end == null
+          onPressed: !_ready || _reading || start == null || end == null ||
+                  intersects(start!, end!)
               ? null
               : () => Navigator.pop(
                   context,
@@ -689,7 +995,7 @@ class _CalendarState extends State<_Calendar> {
         button: true,
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: !allowed
+          onTap: !allowed || _reading
               ? null
               : () => setState(() {
                   if (closing) {

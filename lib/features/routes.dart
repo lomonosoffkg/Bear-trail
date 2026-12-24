@@ -15,6 +15,8 @@ class RoutesView extends StatelessWidget {
     final t = store.t;
     return ListView(padding: const EdgeInsets.all(18), children: [
       SectionTitle(t('routes')),
+      const SizedBox(height: 8),
+      Text(t('routeRentalLimit'), style: const TextStyle(color: sand)),
       const SizedBox(height: 12),
       for (final route in store.list('routes').where((r) => r['active'] == true))
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
@@ -38,7 +40,7 @@ class RoutesView extends StatelessWidget {
                   SelectableText('${t('routeLink$key')}: ${route[key]}'),
             ]),
             const SizedBox(height: 12),
-            FilledButton(onPressed: () async {
+            FilledButton(onPressed: store.busy || store.cars.isEmpty ? null : () async {
               final id = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
                 title: Text(t('routeCars')),
                 children: [

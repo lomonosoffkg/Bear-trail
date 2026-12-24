@@ -47,3 +47,15 @@ app.*.map.json
 # Bear Trail server state and credentials
 /server-data/
 /.env
+
+# Local signing credentials and integration test fixtures
+/.verify/
+*.p8
+*.p12
+*.mobileprovision
+*.jks
+*.keystore
+*.pem
+*.key
+key.properties
+.env.*

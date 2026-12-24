@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../core/engine.dart';
 import '../core/store.dart';
 import 'style.dart';
+import 'booking_recovery_dialog.dart';
+import 'booking_history_panel.dart';
 
 Future<bool?> showAuth(BuildContext context, TrailStore store) =>
     showDialog<bool>(context: context, builder: (_) => _AuthDialog(store));
@@ -18,36 +20,44 @@ class _AuthDialog extends StatefulWidget {
 
 class _AuthDialogState extends State<_AuthDialog> {
   final email = TextEditingController();
-  final password = TextEditingController();
-  bool register = false;
+  final code = TextEditingController();
+  String? challenge;
   bool waiting = false;
   String? error;
 
   @override
   void dispose() {
     email.dispose();
-    password.dispose();
+    code.dispose();
     super.dispose();
   }
 
-  Future<void> submit({String? demoEmail, String? demoPassword}) async {
+  Future<void> submit() async {
+    if (waiting) return;
     setState(() {
       waiting = true;
       error = null;
     });
-    final s = widget.store;
-    final ok = await s.authenticate(
-      demoEmail ?? email.text,
-      demoPassword ?? password.text,
-      register: register && demoEmail == null,
-    );
+    final store = widget.store;
+    final id = challenge;
+    if (id == null) {
+      final issued = await store.requestCode(email.text);
+      if (!mounted) return;
+      setState(() {
+        challenge = issued;
+        waiting = false;
+        if (issued == null) error = store.error ?? 'networkError';
+      });
+      return;
+    }
+    final accepted = await store.verifyCode(id, code.text.trim());
     if (!mounted) return;
-    if (ok) {
+    if (accepted) {
       Navigator.pop(context, true);
     } else {
       setState(() {
         waiting = false;
-        error = s.error ?? 'error';
+        error = store.error ?? 'networkError';
       });
     }
   }
@@ -55,81 +65,66 @@ class _AuthDialogState extends State<_AuthDialog> {
   @override
   Widget build(BuildContext context) {
     final t = widget.store.t;
-    return AlertDialog(
-      title: Text(t(register ? 'register' : 'login')),
-      content: SizedBox(
-        width: 380,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+    return PopScope(
+      canPop: !waiting,
+      child: AlertDialog(
+        scrollable: true,
+        title: Text(t('login')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const Key('login-email'),
+              controller: email,
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+              autocorrect: false,
+              enabled: !waiting && challenge == null,
+              onSubmitted: (_) => submit(),
+              decoration: InputDecoration(labelText: t('email')),
+            ),
+            if (challenge != null) ...[
+              const SizedBox(height: 12),
+              Text(t('codeSent')),
               TextField(
-                controller: email,
-                keyboardType: TextInputType.emailAddress,
+                key: const Key('login-code'),
+                controller: code,
+                enabled: !waiting,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
                 autocorrect: false,
-                enabled: !waiting,
-                decoration: InputDecoration(labelText: t('email')),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: password,
-                obscureText: true,
-                enabled: !waiting,
+                enableSuggestions: false,
+                autofillHints: const [AutofillHints.oneTimeCode],
                 onSubmitted: (_) => submit(),
-                decoration: InputDecoration(labelText: t('password')),
+                decoration: InputDecoration(labelText: t('emailCode')),
               ),
-              const SizedBox(height: 8),
               TextButton(
-                onPressed: waiting
-                    ? null
-                    : () => setState(() {
-                        register = !register;
-                        error = null;
-                      }),
-                child: Text(t(register ? 'login' : 'register')),
+                onPressed: waiting ? null : () => setState(() {
+                  challenge = null;
+                  code.clear();
+                  error = null;
+                }),
+                child: Text(t('changeEmail')),
               ),
-              if (widget.store.demo && !register) ...[
-                const Divider(),
-                OutlinedButton(
-                  onPressed: waiting
-                      ? null
-                      : () => submit(
-                          demoEmail: 'client@beartrail.demo',
-                          demoPassword: 'TrailClient2026!',
-                        ),
-                  child: Text(t('demoClient')),
-                ),
-                OutlinedButton(
-                  onPressed: waiting
-                      ? null
-                      : () => submit(
-                          demoEmail: 'admin@beartrail.demo',
-                          demoPassword: 'TrailAdmin2026!',
-                        ),
-                  child: Text(t('demoAdmin')),
-                ),
-              ],
-              if (waiting) const LinearProgressIndicator(),
-              if (error != null)
-                Text(
-                  t(error!),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
             ],
+            if (waiting) const LinearProgressIndicator(),
+            if (error != null)
+              Text(t(error!), style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: waiting ? null : () => Navigator.pop(context),
+            child: Text(t('close')),
           ),
-        ),
+          FilledButton(
+            key: const Key('login-submit'),
+            onPressed: waiting ? null : submit,
+            child: Text(t(challenge == null ? 'sendCode' : 'login')),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: waiting ? null : () => Navigator.pop(context),
-          child: Text(t('close')),
-        ),
-        FilledButton(
-          onPressed: waiting ? null : () => submit(),
-          child: Text(t(register ? 'register' : 'login')),
-        ),
-      ],
     );
   }
 }
@@ -161,7 +156,9 @@ class ProfileView extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(t('demo'), style: const TextStyle(color: sand)),
                   ),
-                Text(store.user?['email'] ?? t('profileHint')),
+                Text(store.user == null ? t('profileHint') : t('signedIn')),
+                if (store.error != null)
+                  Text(t(store.error!), style: TextStyle(color: Theme.of(context).colorScheme.error)),
                 const SizedBox(height: 12),
                 if (store.user == null)
                   FilledButton(
@@ -178,6 +175,26 @@ class ProfileView extends StatelessWidget {
                             }
                           },
                     child: Text(t('logout')),
+                  ),
+                if (store.user != null && !store.demo)
+                  TextButton(
+                    onPressed: store.busy ? null : () async {
+                      final agreed = await showDialog<bool>(
+                        context: context,
+                        builder: (dialog) => AlertDialog(
+                          title: Text(t('logoutAllPrompt')),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(t('close'))),
+                            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(t('logoutAll'))),
+                          ],
+                        ),
+                      );
+                      if (agreed != true || !context.mounted) return;
+                      if (!await store.logout(all: true) && context.mounted) {
+                        notice(context, t(store.error ?? 'error'));
+                      }
+                    },
+                    child: Text(t('logoutAll')),
                   ),
               ],
             ),
@@ -242,8 +259,17 @@ class OrdersView extends StatelessWidget {
             onPressed: () => showAuth(context, store),
             child: Text(t('login')),
           ),
-        ] else if (orders.isEmpty)
+        ] else if (orders.isEmpty && store.bookingHistorySession == null)
           Text(t('empty'), style: const TextStyle(color: muted)),
+        if (store.quotedRecoveryAvailable) ...[
+          const SizedBox(height: 10),
+          OutlinedButton(
+            key: const Key('open-booking-recovery'),
+            onPressed: store.busy ? null : () => showBookingRecovery(context, store),
+            child: Text(t('quoteRecoveryOpen')),
+          ),
+        ],
+        BookingHistoryPanel(store: store),
         for (final order in orders.reversed)
           _OrderTile(store: store, order: order, admin: admin),
       ],
