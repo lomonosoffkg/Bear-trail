@@ -1,0 +1,45 @@
+name: BearTrail iOS customer API build
+on:
+  push:
+    branches: ['verify/ios-customer-api-20261224']
+permissions:
+  contents: read
+jobs:
+  ios:
+    if: github.repository == 'lomonosoffkg/Bear-trail' && github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Flutter 3.38.9 with pinned revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          pod --version
+          git clone -q --depth 1 --branch 3.38.9 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = 67323de285b00232883f53b84095eb72be97d35c
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" precache --ios
+      - name: Build the application for iPhone without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter build ios --release --no-codesign --no-pub
+          app=build/ios/iphoneos/Runner.app
+          test -d "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = kg.beartrail.bearTrail
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 1.0.1
+          xcrun lipo -verify_arch arm64 "$app/Runner"
+          binary="$app/Frameworks/App.framework/App"
+          test -s "$binary"
+          grep -aFq 'https://beartrailkg.com' "$binary"
+          grep -aFq '/api/booking' "$binary"
+          grep -aFq 'verify-key' "$binary"
+          echo 'BearTrail iPhone arm64 build and API configuration verified.'
