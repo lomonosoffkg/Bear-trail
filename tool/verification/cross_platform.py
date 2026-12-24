@@ -6,13 +6,15 @@ port. From a second terminal in the website checkout run
 python ../mobile/tool/verification/cross_platform.py
 
 Requires Playwright for Python and its Chromium, or set BT_CHROMIUM to an
-installed Chromium executable. Email delivery is simulated by the fixture.
+installed Chromium executable. A temporary login key passes through an
+anonymous pipe between the Dart process and this browser test.
 No Android or iOS emulator is involved in this test.
 """
 
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 from playwright.sync_api import sync_playwright
@@ -25,20 +27,17 @@ PHASES = ['pending', 'cancelled', 'web-cancelled', 'signed-out']
 def check_browser(page, event):
     phase = event['phase']
     if phase == 'pending':
-        page.locator('#bt-email').fill(event['email'])
-        page.locator('#bt-send-code').click()
-        page.locator('#bt-code').wait_for()
-        mailbox = page.request.get(
-            ORIGIN + '/test/mail', params={'email': event['email']},
-            max_redirects=0,
-        )
-        page.locator('#bt-code').fill(mailbox.json()['code'])
-        page.locator('#bt-verify').click()
+        page.locator('#bt-saved').click()
+        page.locator('#bt-new-key').wait_for(state='hidden')
+        if page.locator('#bt-new-key').text_content().strip():
+            raise RuntimeError('Account key retained after login')
     else:
         page.locator('#bt-refresh').click()
 
     if phase == 'signed-out':
-        page.locator('#bt-email').wait_for()
+        page.locator('#bt-key').wait_for()
+        if page.locator('#bt-key').input_value():
+            raise RuntimeError('Login key retained after logout')
         if page.locator('#bt-bookings li').count():
             raise RuntimeError('Booking data retained after revocation')
         return
@@ -82,17 +81,30 @@ def main():
         page = context.new_page()
         page.set_default_timeout(12000)
         page.goto(ORIGIN + '/#booking', wait_until='domcontentloaded')
+        page.locator('#bt-create-key').click()
+        page.locator('#bt-new-key').wait_for()
+        key = page.locator('#bt-new-key').text_content().strip()
+        if not re.fullmatch(r'BT-(?:[a-f0-9]{8}-){3}[a-f0-9]{8}', key):
+            raise RuntimeError('Unexpected account key format')
         with subprocess.Popen(
             command, stdout=subprocess.PIPE, stdin=subprocess.PIPE,
             text=True, env=env,
         ) as client:
             try:
+                client.stdin.write(key + '\n')
+                client.stdin.flush()
+                del key
                 phases = []
                 for line in client.stdout:
-                    if not line.startswith('{'):
+                    if line.startswith('PASS ') and 'BT-' not in line:
                         print(line.strip(), flush=True)
                         continue
+                    if not line.startswith('{'):
+                        raise RuntimeError('Unexpected Dart test output')
                     event = json.loads(line)
+                    del line
+                    if event.get('phase') not in PHASES:
+                        raise RuntimeError('Unknown test event')
                     check_browser(page, event)
                     phases.append(event['phase'])
                     print('PASS Chromium UI on shared D1:', event['phase'], flush=True)

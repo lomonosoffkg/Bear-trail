@@ -1,7 +1,7 @@
 name: bear_trail
 description: 4×4 rentals for mountain travel in Kyrgyzstan.
 publish_to: none
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ^3.10.8

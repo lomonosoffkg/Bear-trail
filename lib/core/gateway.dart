@@ -12,7 +12,7 @@ abstract class Gateway {
   Future<Json> call(String action, [Json input = const {}, String? token]);
 }
 
-/// The Flutter client accepts only email codes issued by the shared service.
+/// The personal key is exchanged for a short-lived bearer over HTTPS only.
 /// Every call uses the same origin, including the session verifier and logout.
 class CommercialApi implements Gateway {
   CommercialApi({
@@ -75,12 +75,17 @@ class CommercialApi implements Gateway {
     request.add(bytes);
     final response = await request.close();
     if (response.statusCode == 429) throw const TrailError('codeRateLimit');
-    if (response.statusCode == 401 || response.statusCode == 400) {
-      throw TrailError(action == 'verify-code' ? 'badCode' : 'badEmail');
+    if (action == 'verify-key' &&
+        (response.statusCode == 401 || response.statusCode == 400)) {
+      throw const TrailError('badKey');
     }
     if (response.statusCode != expected ||
         response.headers.contentType?.mimeType != 'application/json' ||
-        response.contentLength > _limit) {
+        response.contentLength > _limit ||
+        !(response.headers.value(HttpHeaders.cacheControlHeader) ?? '')
+            .toLowerCase()
+            .split(',')
+            .any((part) => part.trim() == 'no-store')) {
       throw const TrailError('networkError');
     }
     final data = <int>[];
@@ -97,35 +102,31 @@ class CommercialApi implements Gateway {
     return result;
   }
 
-  static final _challenge = RegExp(r'^[a-f0-9]{32}$');
+  static final _keyPattern = RegExp(r'^BT(?:-[a-f0-9]{8}){4}$');
 
-  Future<String> requestCode(String email) async {
-    final normalized = email.trim().toLowerCase();
-    if (normalized.length > 254 ||
-        !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(normalized)) {
-      throw const TrailError('badEmail');
-    }
-    final result = await _exchange('request-code', {'email': normalized}, 202);
-    final id = result['challengeId'];
-    if (id is! String || !_challenge.hasMatch(id)) {
+  Future<String> createKey() async {
+    final result = await _exchange('create-key', {}, 201);
+    final key = result['key'];
+    if (result.length != 1 || key is! String || !_keyPattern.hasMatch(key)) {
       throw const TrailError('networkError');
     }
-    return id;
+    return key;
   }
 
-  Future<NativeSessionRecord> verifyCode(
-    String challengeId,
-    String code,
-  ) async {
-    if (!_challenge.hasMatch(challengeId) ||
-        !RegExp(r'^[0-9]{6}$').hasMatch(code)) {
-      throw const TrailError('badCode');
+  Future<NativeSessionRecord> verifyKey(String value) async {
+    // Normalize case and wrapping introduced by password manager paste.
+    if (value.length > 128) throw const TrailError('badKey');
+    final compact = value.toLowerCase().replaceAll(RegExp(r'[\s-]'), '');
+    if (!RegExp(r'^bt[a-f0-9]{32}$').hasMatch(compact)) {
+      throw const TrailError('badKey');
     }
-    final result = await _exchange('verify-code', {
-      'challengeId': challengeId,
-      'code': code,
-    }, 200);
-    if (result['platform'] != platform ||
+    final key = [
+      'BT',
+      for (var i = 2; i < compact.length; i += 8) compact.substring(i, i + 8),
+    ].join('-');
+    final result = await _exchange('verify-key', {'key': key}, 200);
+    if (result.length != 4 ||
+        result['platform'] != platform ||
         result['accountId'] is! String ||
         result['token'] is! String ||
         result['expiresAt'] is! int) {

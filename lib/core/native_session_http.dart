@@ -13,7 +13,7 @@ class NativeSessionIdentity {
   final int expiresAt;
 }
 
-/// Bearer lifecycle for the same service that issues email challenges.
+/// Bearer lifecycle for the shared customer service.
 /// A failed rotation is ambiguous: never retry automatically. The caller
 /// must require fresh verified identity and may revoke the old lineage.
 class NativeSessionHttp {

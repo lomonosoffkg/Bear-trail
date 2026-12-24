@@ -1,6 +1,7 @@
 import 'routes.dart';
 import '../core/words.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/engine.dart';
 import '../core/store.dart';
@@ -9,7 +10,7 @@ import 'booking_recovery_dialog.dart';
 import 'booking_history_panel.dart';
 
 Future<bool?> showAuth(BuildContext context, TrailStore store) =>
-    showDialog<bool>(context: context, builder: (_) => _AuthDialog(store));
+    showDialog<bool>(context: context, barrierDismissible: false, builder: (_) => _AuthDialog(store));
 
 class _AuthDialog extends StatefulWidget {
   const _AuthDialog(this.store);
@@ -19,45 +20,79 @@ class _AuthDialog extends StatefulWidget {
 }
 
 class _AuthDialogState extends State<_AuthDialog> {
-  final email = TextEditingController();
-  final code = TextEditingController();
-  String? challenge;
+  final input = TextEditingController();
+  late final AppLifecycleListener lifecycle;
+  String? issued;
+  bool visible = true;
   bool waiting = false;
+  bool copied = false;
   String? error;
 
   @override
+  void initState() {
+    super.initState();
+    lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        if (mounted) setState(() => visible = state == AppLifecycleState.resumed);
+      },
+    );
+  }
+
+  @override
   void dispose() {
-    email.dispose();
-    code.dispose();
+    lifecycle.dispose();
+    input.dispose();
+    issued = null;
     super.dispose();
   }
 
-  Future<void> submit() async {
-    if (waiting) return;
+  Future<void> create() async {
+    if (waiting || issued != null || input.text.isNotEmpty) return;
     setState(() {
       waiting = true;
       error = null;
     });
-    final store = widget.store;
-    final id = challenge;
-    if (id == null) {
-      final issued = await store.requestCode(email.text);
-      if (!mounted) return;
-      setState(() {
-        challenge = issued;
-        waiting = false;
-        if (issued == null) error = store.error ?? 'networkError';
-      });
-      return;
+    final key = await widget.store.createKey();
+    if (!mounted) return;
+    setState(() {
+      waiting = false;
+      issued = key;
+      if (key == null) error = widget.store.error ?? 'networkError';
+    });
+  }
+
+  Future<void> copy() async {
+    final key = issued;
+    if (waiting || key == null || !visible) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: key));
+      if (mounted) {
+        setState(() {
+          copied = true;
+          error = null;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => error = 'copyFailed');
     }
-    final accepted = await store.verifyCode(id, code.text.trim());
+  }
+
+  Future<void> submit() async {
+    if (waiting || !visible) return;
+    setState(() {
+      waiting = true;
+      error = null;
+    });
+    final accepted = await widget.store.verifyKey(issued ?? input.text);
     if (!mounted) return;
     if (accepted) {
+      issued = null;
+      input.clear();
       Navigator.pop(context, true);
     } else {
       setState(() {
         waiting = false;
-        error = store.error ?? 'networkError';
+        error = widget.store.error ?? 'networkError';
       });
     }
   }
@@ -65,47 +100,56 @@ class _AuthDialogState extends State<_AuthDialog> {
   @override
   Widget build(BuildContext context) {
     final t = widget.store.t;
+    final key = issued;
     return PopScope(
       canPop: !waiting,
       child: AlertDialog(
         scrollable: true,
-        title: Text(t('login')),
+        title: Text(t('accessKey')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              key: const Key('login-email'),
-              controller: email,
-              keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              autocorrect: false,
-              enabled: !waiting && challenge == null,
-              onSubmitted: (_) => submit(),
-              decoration: InputDecoration(labelText: t('email')),
-            ),
-            if (challenge != null) ...[
-              const SizedBox(height: 12),
-              Text(t('codeSent')),
+            if (key == null) ...[
+              Text(t('keyHelp')),
+              const SizedBox(height: 14),
               TextField(
-                key: const Key('login-code'),
-                controller: code,
-                enabled: !waiting,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
+                key: const Key('login-key'),
+                controller: input,
+                keyboardType: TextInputType.visiblePassword,
+                obscureText: true,
                 autocorrect: false,
                 enableSuggestions: false,
-                autofillHints: const [AutofillHints.oneTimeCode],
+                enableIMEPersonalizedLearning: false,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                autofillHints: null,
+                enabled: !waiting,
+                onChanged: (_) => setState(() => error = null),
                 onSubmitted: (_) => submit(),
-                decoration: InputDecoration(labelText: t('emailCode')),
+                decoration: InputDecoration(labelText: t('accessKey'),hintText: 'BT-…'),
               ),
-              TextButton(
-                onPressed: waiting ? null : () => setState(() {
-                  challenge = null;
-                  code.clear();
-                  error = null;
-                }),
-                child: Text(t('changeEmail')),
+              const SizedBox(height: 10),
+              if (input.text.isEmpty)
+                OutlinedButton(
+                  key: const Key('login-create'),
+                  onPressed: waiting ? null : create,
+                  child: Text(t('createKey')),
+                ),
+            ] else ...[
+              Text(t('saveKey')),
+              const SizedBox(height: 14),
+              Text(
+                visible ? key : '••••••••',
+                key: const Key('issued-key'),
+                style: const TextStyle(fontFamily:'monospace', color:sand, fontSize:15),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                key: const Key('login-copy'),
+                onPressed: waiting || !visible ? null : copy,
+                icon: Icon(copied ? Icons.check : Icons.copy),
+                label: Text(t(copied ? 'keyCopied' : 'copyKey')),
               ),
             ],
             if (waiting) const LinearProgressIndicator(),
@@ -120,8 +164,8 @@ class _AuthDialogState extends State<_AuthDialog> {
           ),
           FilledButton(
             key: const Key('login-submit'),
-            onPressed: waiting ? null : submit,
-            child: Text(t(challenge == null ? 'sendCode' : 'login')),
+            onPressed: waiting || !visible || (key == null && input.text.isEmpty) ? null : submit,
+            child: Text(t(key == null ? 'enterKey' : 'savedKeyLogin')),
           ),
         ],
       ),

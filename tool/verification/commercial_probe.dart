@@ -19,35 +19,13 @@ Future<void> main(List<String> args) async {
   final tls = SecurityContext(withTrustedRoots: false)
     ..setTrustedCertificates(args.first);
   HttpClient open() => HttpClient(context: tls);
-  final email = 'flutter-${DateTime.now().microsecondsSinceEpoch}@example.test';
   Future<void> browser(String phase, [String? id, RentalTerms? rental]) async {
     if (!args.contains('--browser')) return;
     stdout.writeln(
-      jsonEncode({
-        'phase': phase,
-        'email': email,
-        'id': id,
-        'rental': rental?.toInput(),
-      }),
+      jsonEncode({'phase': phase, 'id': id, 'rental': rental?.toInput()}),
     );
     await stdout.flush();
     require(stdin.readLineSync() == 'ok', 'Browser check failed at $phase');
-  }
-
-  Future<String> code() async {
-    final client = open();
-    try {
-      final req = await client.getUrl(
-        origin.replace(path: '/test/mail', queryParameters: {'email': email}),
-      );
-      req.followRedirects = false;
-      final response = await req.close();
-      require(response.statusCode == 200, 'test mailbox');
-      final output = jsonDecode(await utf8.decodeStream(response)) as Json;
-      return output['code'] as String;
-    } finally {
-      client.close(force: true);
-    }
   }
 
   final android = CommercialApi(
@@ -60,9 +38,14 @@ Future<void> main(List<String> args) async {
     platform: 'ios',
     createClient: open,
   );
+  // The browser harness passes a disposable key over a private pipe.
+  // Never include it in logs, process arguments or progress events.
+  final key = args.contains('--browser')
+      ? stdin.readLineSync()
+      : await android.createKey();
+  if (key == null) throw StateError('Missing test key');
   Future<NativeSessionRecord> login(CommercialApi client) async {
-    final challenge = await client.requestCode(email);
-    final session = await client.verifyCode(challenge, await code());
+    final session = await client.verifyKey(key);
     final ttl = session.expiresAt - DateTime.now().millisecondsSinceEpoch;
     require(ttl > 890000 && ttl <= 900000, 'Session should last 900 seconds');
     final who = await client.session.identity(
@@ -81,7 +64,7 @@ Future<void> main(List<String> args) async {
     'one account, independent sessions',
   );
   stdout.writeln(
-    'PASS Flutter transport: Android + iOS OTP, independent identities, same account, 900-second lifetime',
+    'PASS Flutter transport: Android + iOS key sign-in, independent identities, same account, 900-second lifetime',
   );
   final catalog = await android.call('snapshot', {}, a.token);
   final vehicles = catalog['cars'] as List;

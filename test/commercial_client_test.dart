@@ -101,7 +101,12 @@ class _Fixture {
   _Fixture(this.platform);
   final String platform;
   final origin = Uri.parse('https://fixture.invalid');
-  final challenge = 'a' * 32;
+  final personalKey = 'BT${'-1234abcd' * 4}';
+  bool malformedKey = false;
+  bool closed = false;
+  bool rateLimited = false;
+  int creates = 0;
+  int verifies = 0;
   final bearer = 'b' * 64;
   final expiresAt = DateTime.now().millisecondsSinceEpoch + 900000;
   final prefs = _Prefs();
@@ -133,18 +138,24 @@ class _Fixture {
       'expiresAt': expiresAt,
       'accountId': 'account-1',
     };
-    if (path.endsWith('/request-code') || path.endsWith('/verify-code')) {
+    expect(request.uri.hasQuery, isFalse);
+    expect(request.uri.path.contains(personalKey), isFalse);
+    if (path.endsWith('/create-key') || path.endsWith('/verify-key')) {
       expect(authorization, isNull);
       expect(request.headers.value('X-BearTrail-Platform'), platform);
-      if (path == '/api/client/session/request-code') {
-        expect(data, {'email': 'mail@example.invalid'});
+      expect(request.headers.value('Cache-Control'), 'no-store');
+      if (rateLimited) return _Reply(429, {'error': 'rate_limited'});
+      if (path == '/api/client/session/create-key') {
+        creates++;
+        expect(data, isEmpty);
         if (failSend) return _Reply(503, {'error': 'service_unavailable'});
-        return _Reply(202, {'challengeId': challenge});
+        return _Reply(201, {'key': malformedKey ? 'broken' : personalKey});
       }
-      expect(path, '/api/client/session/verify-code');
-      expect(data['challengeId'], challenge);
-      if (data['code'] != '012345') {
-        return _Reply(401, {'error': 'invalid_code'});
+      verifies++;
+      expect(path, '/api/client/session/verify-key');
+      expect(data.keys, ['key']);
+      if (data['key'] != personalKey) {
+        return _Reply(401, {'error': 'invalid_key'});
       }
       return _Reply(200, {...identity, 'token': bearer});
     }
@@ -164,6 +175,7 @@ class _Fixture {
     switch (action) {
       case 'listVehicles':
         expect(input, isEmpty);
+        if (closed) return _Reply(200, {'vehicles': []});
         return _Reply(200, {
           'vehicles': [
             {
@@ -252,11 +264,65 @@ void main() {
     addTearDown(store.dispose);
     expect(await store.initialize(), isTrue);
     expect(await store.mutate('book', {}), isFalse);
-    expect(await store.requestCode('mail@example.invalid'), isNull);
+    expect(await store.createKey(), isNull);
     expect(store.user, isNull);
     expect(store.cars.every((car) => car['rate'] == null), isTrue);
     expect(api.actions, isEmpty);
   });
+
+  test('malformed keys and rate limits never create a session', () async {
+    final api = _Fixture('ios')..malformedKey = true;
+    final store = api.make();
+    addTearDown(store.dispose);
+    expect(await store.initialize(), isTrue);
+    expect(await store.createKey(), isNull);
+    expect(store.error, 'networkError');
+    for (final key in [
+      'bad',
+      'a' * 128,
+      'BT-${'a' * 31}',
+      '${api.personalKey}?x',
+    ]) {
+      expect(await store.verifyKey(key), isFalse);
+      expect(store.error, 'badKey');
+    }
+    expect(api.verifies, 0);
+    api.rateLimited = true;
+    expect(await store.verifyKey(api.personalKey), isFalse);
+    expect(store.error, 'codeRateLimit');
+    expect(await store.createKey(), isNull);
+    expect(store.error, 'codeRateLimit');
+    expect(store.user, isNull);
+  });
+
+  testWidgets(
+    'empty inventory displays closed booking and contact instead of demo prices',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(480, 1220);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = _Fixture('ios')..closed = true;
+      final store = api.make();
+      addTearDown(store.dispose);
+      expect(await store.initialize(), isTrue);
+      expect(await store.verifyKey(api.personalKey), isTrue);
+      expect(store.cars, isEmpty);
+      expect(store.user?['id'], 'account-1');
+      await tester.pumpWidget(BearTrail(store: store));
+      await tester.pumpAndSettle();
+      for (final language in ['ru', 'en', 'ky']) {
+        await store.preferences(language: language);
+        await tester.pumpAndSettle();
+        expect(find.text(store.t('onlineClosed')), findsOneWidget);
+        expect(find.text(store.t('copyContact')), findsOneWidget);
+        expect(find.text(store.t('book')), findsNothing);
+        expect(find.textContaining(RegExp(r'\d\s*(?:KGS|сом)')), findsNothing);
+      }
+      expect(await store.logout(), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   test(
     'guest routes are informational and cannot bypass the car-only contract',
@@ -298,8 +364,8 @@ void main() {
     final store = api.make();
     addTearDown(store.dispose);
     expect(await store.initialize(), isTrue);
-    final challenge = await store.requestCode('mail@example.invalid');
-    expect(await store.verifyCode(challenge!, '012345'), isTrue);
+    final personalKey = await store.createKey();
+    expect(await store.verifyKey(personalKey!), isTrue);
     final old = store.bookingHistorySession!;
     api.revoked = true;
     await expectLater(
@@ -342,16 +408,45 @@ void main() {
         await tap(find.text('Профиль'));
         await tap(find.text('Войти'));
         expect(find.text('Демо-клиент'), findsNothing);
-        await tester.enterText(
-          find.byKey(const Key('login-email')),
-          ' Mail@Example.Invalid ',
+        if (platform == 'android') {
+          await tap(find.byKey(const Key('login-create')));
+          expect(find.text(api.personalKey), findsOneWidget);
+          expect(api.creates, 1);
+          expect(api.verifies, 0);
+          expect(store.user, isNull);
+          expect(find.text('Я сохранил ключ. Войти'), findsOneWidget);
+          expect(find.byKey(const Key('login-copy')), findsOneWidget);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          await tester.pumpAndSettle();
+          expect(find.text(api.personalKey), findsNothing);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pumpAndSettle();
+          expect(find.text(api.personalKey), findsOneWidget);
+        } else {
+          final input = find.byKey(const Key('login-key'));
+          expect(tester.widget<TextField>(input).obscureText, isTrue);
+          await tester.enterText(input, 'BT${'-00000000' * 4}');
+          await tap(find.byKey(const Key('login-submit')));
+          expect(store.user, isNull);
+          expect(store.error, 'badKey');
+          expect(api.creates, 0);
+          await tester.enterText(input, '  ${api.personalKey.toUpperCase()} ');
+        }
+        await tap(find.byKey(const Key('login-submit')));
+        expect(find.text(api.personalKey), findsNothing);
+        expect(
+          api.prefs.values.values.any((item) => item.contains(api.personalKey)),
+          isFalse,
         );
-        await tap(find.byKey(const Key('login-submit')));
-        await tester.enterText(find.byKey(const Key('login-code')), '000000');
-        await tap(find.byKey(const Key('login-submit')));
-        expect(store.user, isNull);
-        await tester.enterText(find.byKey(const Key('login-code')), '012345');
-        await tap(find.byKey(const Key('login-submit')));
+        final stored = await store.storage.readAll();
+        expect(
+          stored.values.any((item) => item.contains(api.personalKey)),
+          isFalse,
+        );
         expect(store.user?['id'], 'account-1');
         expect(store.cars.single['rate'], 1234);
         await tap(find.text('Автопарк').last);

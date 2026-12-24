@@ -655,21 +655,23 @@ class TrailStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String?> requestCode(String email) async {
-    String? id;
+  Future<String?> createKey() async {
+    String? key;
     final ok = await _run(() async {
-      if (user != null) throw const TrailError('forbidden');
-      id = await (gateway as CommercialApi).requestCode(email);
+      if (user != null || _nativeHandle != null) {
+        throw const TrailError('forbidden');
+      }
+      key = await (gateway as CommercialApi).createKey();
     });
-    return ok ? id : null;
+    return ok ? key : null;
   }
 
-  Future<bool> verifyCode(String id, String code) => _run(() async {
+  Future<bool> verifyKey(String key) => _run(() async {
     final owner = _owner;
     if (owner == null || _nativeHandle != null) {
       throw const TrailError('forbidden');
     }
-    final record = await (gateway as CommercialApi).verifyCode(id, code);
+    final record = await (gateway as CommercialApi).verifyKey(key);
     final handle = await owner.acceptVerified(record);
     await _nativeSnapshot(owner, handle);
   });

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/engine.dart';
 import '../core/store.dart';
@@ -162,7 +163,10 @@ class _FleetViewState extends State<FleetView> {
             ],
           ),
         if (cars.isEmpty)
-          Padding(padding: const EdgeInsets.all(20), child: Text(t('noCars'))),
+          if (!store.demo && store.user != null)
+            _BookingClosed(store)
+          else
+            Padding(padding: const EdgeInsets.all(20), child: Text(t('noCars'))),
         for (final car in cars)
           Padding(
             padding: const EdgeInsets.only(bottom: 13),
@@ -180,6 +184,43 @@ class _FleetViewState extends State<FleetView> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _BookingClosed extends StatelessWidget {
+  const _BookingClosed(this.store);
+  final TrailStore store;
+  static const contact = 'https://wa.me/message/FWLP27IPSRIPC1';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = store.t;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(t('onlineClosed')),
+            const SizedBox(height: 10),
+            const SelectableText(contact, style: TextStyle(color: sand)),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () async {
+                try {
+                  await Clipboard.setData(const ClipboardData(text: contact));
+                  if (context.mounted) notice(context, t('copiedContact'));
+                } catch (_) {
+                  if (context.mounted) notice(context, t('copyFailed'));
+                }
+              },
+              child: Text(t('copyContact')),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -363,7 +404,9 @@ class _VehicleViewState extends State<VehicleView> {
       return Scaffold(
         appBar: AppBar(title: Text(car?['model'] ?? t('fleet'))),
         body: car == null
-            ? Center(child: Text(t('notFound')))
+            ? !s.demo && s.user != null && s.cars.isEmpty
+                ? ListView(padding: const EdgeInsets.all(16), children: [_BookingClosed(s)])
+                : Center(child: Text(t('notFound')))
             : ListView(
                 padding: const EdgeInsets.fromLTRB(18, 6, 18, 30),
                 children: [
