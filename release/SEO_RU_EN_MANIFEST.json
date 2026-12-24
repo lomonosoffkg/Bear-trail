@@ -1,0 +1,45 @@
+{
+  "status": "prepared-not-published",
+  "source_repository": "lomonosoffkg/Beartrail",
+  "source_commit": "8a6ee1acf1a4603005b5e4bef160983a001303f8",
+  "source_index_blob": "27607b710dd7a460748cc61a89727d1729b1a729",
+  "prerequisite_patch": "production-tosor-seo.patch",
+  "required_index_blob_after_prerequisite": "e186aaa75c9d86985feea9c91bb3dbd38026d708",
+  "prepared_date_bishkek": "2026-12-10",
+  "language_urls": {
+    "ru": "https://beartrailkg.com/",
+    "en": "https://beartrailkg.com/en/"
+  },
+  "files": [
+    {
+      "path": "public/assets/rental-seo.css",
+      "before_blob": null,
+      "after_blob": "1e232dc4ddfb84172f5ebaae73845986f8e09d6c",
+      "bytes": 3304
+    },
+    {
+      "path": "public/en/index.html",
+      "before_blob": null,
+      "after_blob": "01eedff5865576c0843dad38333823b3dd3110c7",
+      "bytes": 10186
+    },
+    {
+      "path": "public/index.html",
+      "before_blob": "e186aaa75c9d86985feea9c91bb3dbd38026d708",
+      "after_blob": "cf006c16d0942deb67ce1861bbabad52cd69f3c4",
+      "bytes": 73538
+    },
+    {
+      "path": "public/robots.txt",
+      "before_blob": null,
+      "after_blob": "549e3ff3beeae418e1604867aa66ad722dcf9e49",
+      "bytes": 69
+    },
+    {
+      "path": "public/sitemap.xml",
+      "before_blob": "42d3ec20114b34fce9f7e3c917c54d91e32ba888",
+      "after_blob": "ba94539fadca18f70fa08b1874a685e52968b320",
+      "bytes": 211
+    }
+  ]
+}

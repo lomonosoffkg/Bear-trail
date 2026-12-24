@@ -1,0 +1,49 @@
+{
+  "purpose": "CI-only reconstruction of the pinned rental release baseline; not a production migration.",
+  "development_index_blob": "28f5f07bfddd871ee1674ada9b6bab9f0c72223d",
+  "expected_index_blob": "e186aaa75c9d86985feea9c91bb3dbd38026d708",
+  "edits": [
+    {
+      "start": 194,
+      "end": 403,
+      "text": "<meta name=\"description\" content=\"Bear Trail — прокат внедорожников в Кыргызстане. Toyota 4Runner и Jeep Wrangler Rubicon. Демонстрационный расчёт аренды; даты и условия уточняйте в WhatsApp.\">"
+    },
+    {
+      "start": 466,
+      "end": 2390,
+      "text": ":root{color-scheme:dark;--orange:#ff681f;--sand:#c8a46c;--green:#18241e}*{box-sizing:border-box}body{margin:0;background:#25282b;color:#fff;font:16px system-ui,sans-serif}header,main,footer{padding:24px max(5vw,calc((100vw - 1200px)/2))}header{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;background:var(--green)}strong.brand{font-size:26px;letter-spacing:3px}em{color:var(--orange);font-style:normal}nav{display:flex;gap:20px;flex-wrap:wrap}a{color:inherit;text-decoration:none}a:hover{color:var(--orange)}.hero{background:linear-gradient(120deg,#18241e,#344338);padding:clamp(36px,9vw,110px) 6vw;border-bottom:4px solid var(--orange)}h1{font-size:clamp(42px,7vw,90px);line-height:1;margin:20px 0;max-width:950px}h2{font-size:32px}p{line-height:1.6;color:#e0e3df}.cta{display:inline-block;background:var(--orange);color:#151515;font-weight:800;padding:16px 24px;border-radius:6px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px}article{background:var(--green);border:1px solid #4a554e;padding:24px;border-radius:12px}small{color:var(--sand)}section{margin-bottom:48px}footer{border-top:1px solid #555}a.cta:hover{color:#151515;background:#ff8b53}article img{width:100%;height:190px;object-fit:cover;border-radius:8px}button,input,select{font:inherit;padding:12px;border-radius:6px;border:1px solid #777}button{cursor:pointer;background:#ff681f;color:#151515;font-weight:bold}label{display:block;margin:12px 0}input,select{max-width:100%;background:#18241e;color:white}#booking{scroll-margin-top:20px}output{display:block;margin:16px 0;font-size:22px} @media(max-width:600px){header,main,footer{padding:20px 16px}.grid{grid-template-columns:minmax(0,1fr)}article{padding:16px}nav{gap:12px}form label select,form label input[type=date]{display:block;width:100%;margin-top:6px}button,.cta{min-height:48px}article img{display:block;margin-top:10px}}\n.hero-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}\n.contact-link{display:inline-block;padding:12px 16px;border:1px solid currentColor;border-radius:6px;line-height:1.5;font-weight:700}\n"
+    },
+    {
+      "start": 2808,
+      "end": 2808,
+      "text": "<div class=\"hero-actions\">\n"
+    },
+    {
+      "start": 2860,
+      "end": 2860,
+      "text": "\n<a class=\"contact-link\" rel=\"noreferrer\" href=\"https://wa.me/message/FWLP27IPSRIPC1\">Написать в WhatsApp</a>\n</div>"
+    },
+    {
+      "start": 32409,
+      "end": 32409,
+      "text": "<section aria-labelledby=\"rental-restrictions\"><h2 id=\"rental-restrictions\">Ограничения аренды</h2><p>Проезд через перевал Тосор на арендованном автомобиле запрещён.</p></section>\n"
+    },
+    {
+      "start": 34648,
+      "end": 34648,
+      "text": "\n<a class=\"contact-link\" rel=\"noreferrer\" href=\"https://wa.me/message/FWLP27IPSRIPC1\">Уточнить даты в WhatsApp / Ask about dates</a>\n"
+    },
+    {
+      "start": 35908,
+      "end": 36088,
+      "text": ""
+    },
+    {
+      "start": 43531,
+      "end": 45271,
+      "text": "{const f=data.forecasts[i]||{},p=document.createElement('p');p.textContent='Температура: '+fmt(f.minC,'°C')+' / '+fmt(f.maxC,'°C')+' · Осадки: '+fmt(f.precipMm,'мм')+' · Снег: '+fmt(f.snowCm,'см')+' · Порывы: '+fmt(f.gustKmh,'км/ч');card.append(p)});weatherStatus.textContent='Прогноз на '+date+'. Источник: '+(typeof data.source==='string'?data.source:'сервер BearTrail')+'. Горный прогноз не гарантирует безопасность.'}catch(e){if(track===revision)weatherStatus.textContent='Прогноз недоступен: '+e.message+'. Используйте Windy.'}finally{weatherButton.disabled=false}});if(window.L){map=L.map('gpsMap').setView([41.5,74.8],7);const street=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);const topo=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:'© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)'});const tracks=L.layerGroup().addTo(map);L.control.layers({'Обычная карта':street,'Рельеф':topo},{'GPX-маршрут':tracks}).addTo(map);map.bearTracks=tracks;const panel=document.createElement('section');document.getElementById('gpsMap').before(panel);panel.innerHTML='"
+    }
+  ],
+  "headers": "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: SAMEORIGIN\n",
+  "sitemap": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n  <url>\n    <loc>https://beartrailkg.com/</loc>\n  </url>\n</urlset>\n"
+}
